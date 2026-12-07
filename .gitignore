@@ -1,0 +1,29 @@
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+
+# local data & env
+.env
+.env*.local
+.intellicast-store.json
+.intellicast-deleted.json
+.firebridge/
+
+# python / whisper local venv
+.venv/
+__pycache__/
+*.pyc
+
+# debug
+npm-debug.log*
+*.log
+
+# misc
+.DS_Store
+*.pem
+next-env.d.ts

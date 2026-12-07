@@ -1,0 +1,64 @@
+# Build CastContext: Lightweight AI Podcast Player (PWA)
+
+Build a lightweight, mobile-first Progressive Web App (PWA) for listening to podcasts and immediately pausing at any moment to ask questions or debate the episode with an LLM that has the entire transcript in context.
+
+## Tech Stack
+- **Frontend:** Next.js (App Router) + TypeScript + Tailwind CSS
+- **PWA & Car Controls:** `manifest.json` + Service Worker for installability, and the browser **Media Session API** (`navigator.mediaSession`) so play, pause, and ±15s skip work from lock screens and car Bluetooth steering-wheel controls.
+- **Audio:** Native HTML5 `<audio>` element with playback speed controls (1.0x–2.5x), persisted playback position in `localStorage`, and automatic 3–5s rewind when resuming after an AI Q&A turn.
+
+## Core User Flow & UI
+1. **Episode Loader:** Allow pasting any podcast RSS feed URL (or selecting from 2–3 preloaded sample episodes with mock transcripts for instant local testing). Parse the feed, check for `<podcast:transcript>` tags, and display the episode list.
+2. **Player & Synced Transcript View:**
+   - Top/bottom persistent audio bar with Play/Pause, -15s/+15s, speed toggle, and a prominent **"Pause & Argue"** button.
+   - Scrollable, timestamped transcript panel that highlights the active segment during playback and lets the user tap any line to seek to that timestamp.
+3. **"Pause & Argue" Drawer / Modal:**
+   - Clicking **Pause & Argue** immediately pauses the `<audio>` player, captures `currentTimestampMs`, and opens a clean chat drawer.
+   - Support both text input and a **Hold/Tap-to-Speak** mic button (using `MediaRecorder` or Web Speech API for quick voice capture).
+   - Provide quick-action starter chips like *"Challenge this point"*, *"Steelman their argument"*, and *"Summarize what led up to this"*.
+   - Include a **"Resume Episode (Rewind 5s)"** button to jump right back into listening.
+
+## Backend API Routes (Next.js Route Handlers)
+1. `POST /api/episodes/ingest`
+   - Accepts `{ guid, audioUrl, transcriptUrl? }`.
+   - Computes a deterministic hash (`SHA-256` of `guid` or `audioUrl`) to deduplicate episodes so previously seen episodes are returned from cache (use an in-memory/JSON store for local dev, structured cleanly so it can swap to Postgres/Firestore).
+   - If `transcriptUrl` is present (`.vtt`, `.srt`, or `.json`), fetch and normalize it into `{ startMs, endMs, speaker?, text }[]`. If missing, return a clear status stub for the Cloud Run Whisper fallback.
+2. `POST /api/argue`
+   - Accepts `{ episodeId, currentTimestampMs, userMessage, history }`.
+   - **Lazy Context Loading:** Do not call the LLM when playback starts—only on the first `/api/argue` call.
+   - Extract the **90-second local window** immediately preceding `currentTimestampMs` and pass it alongside the **full episode transcript** (structured with static system prompt + full transcript first to maximize implicit prompt caching on Gemini).
+   - Use a sharp, analytical "intellectual sparring partner" system prompt that directly addresses what the host/guest just said at `currentTimestampMs` while drawing on the broader episode context.
+   - Stream the response back to the UI (using Server-Sent Events or ReadableStream).
+
+## Deliverables
+- Clean project structure with `.env.example` (for `GEMINI_API_KEY`).
+- Working local demo mode with sample timestamped transcript data so the Pause & Argue loop can be tested immediately without external API keys if needed.
+
+
+## changelist 1.1
+- add the artwork for the poscast to the Player screen while it is playing. Allow me to choose layouts where I have the artwork, or I have segments of transcription.
+- I want to also enable sentiment analysis, and specifically how the sentiment of the show relates to a specific subject.  Add a sentiment analysis page on which I can enter a term, like "Joe Biden" for example. If the sentiment of the transcript is postive toward Jow biden then show the positive parts of the transcript in green. If it is negative then mark it in red.  If it is unrelated then clean, uncolored text is what is needed.  If I am listening to Ezra Kleins episode on animal cruelty I want to see read for the part referring to the bad industrial farming practices, and green for the parts referring to humaning cage-free practices.
+ - When I skip forward on the podcast I want the appropriate segment of the transcription to be highlighted. I do not want to have to search for the point I am at in the audio.
+ - add a settings page that allows me to setable to choose voices.
+ - When I challenge a point, I want the models reponse to be verbal in the voice I choose.  I would like the back and forth to be conversational. 
+ - Create a firestore instance for storing the transcript and metadata but not the full text.  The key should be a hash of the title of the podcast and episode.  The document should contain the metadata and a link to document stored in google cloud storage.
+ - when the podcast is selected we hash it and check forestore for that hash. If we find it we load the metadata and fetch the transcript from GCS so not transcription is required.
+ - create a "next up" page where we can queue up podcasts and proactively transcribe them. The sentiment analysis page must be available to view sentiment as soon as the podcast has been transcribed.
+
+
+ ## Changelist 1.2
+ - create  a button called "show highlights".  The segments of the transcript that are colored green or red in the sentiment analysis page should be shown in the same color in this view.  In addition segments that are particularly insightful or interesting should be highlighted in blue.  If the entire transcript is colored and no segments are highlighted in blue the view should just show the transcript with the colored segments showing their color.
+ - Add a toggle button on the player screen that allows the user to choose between the transcript view and the "highlights" view. 
+ 
+## Changelist 1.3
+-  create a separate admin site
+- the admin site allows me to view all the transcripts in GCS, and metadata in firestore
+- the admin site allows me to provision new users, who are authticated with google oauth and authorized from a users table in firestore.  Any use with a level of 'admin" has access to the admin site.  barry.searle@gmail.com is the forst admin.
+- admin site allows me to configure the whisper pool, and set up if it is local or cloud run based, and if it uses GPU or CPU.
+
+
+## Changelist 1.4
+- I dont like this voice you have selected for output. It doesnt sound very realistic. How can we can a more realistic human voice? 
+
+## Changelist 1.5
+- Add a "Following Page" allow me to follow a podcast and automatically transcribe new episodes as they become available, and add them to my "Next Up" page. 
