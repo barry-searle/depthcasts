@@ -2,6 +2,7 @@ package com.depthcasts.app.ui
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.media.MediaPlayer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +19,7 @@ import com.depthcasts.app.model.TranscriptSegment
 import com.depthcasts.app.model.UnpackMessage
 import com.depthcasts.app.network.DepthcastsApiClient
 import com.depthcasts.app.playback.PlaybackService
+import com.depthcasts.app.voice.HandsFreeInvoker
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.delay
@@ -51,24 +53,63 @@ data class DepthcastsUiState(
   val isUnpackStreaming: Boolean = false,
   val isSpeakingTts: Boolean = false,
   val autoSpeakTts: Boolean = true,
+  val handsFreeInvokerEnabled: Boolean = false,
+  val handsFreeStatus: String = "Off",
+  val pixelBudsTriggerEnabled: Boolean = true,
+  val pendingAutoVoiceCapture: Boolean = false,
   val statusMessage: String? = null,
 )
 
 class DepthcastsViewModel(application: Application) : AndroidViewModel(application) {
+  private val prefs = application.getSharedPreferences("depthcasts_prefs", Context.MODE_PRIVATE)
   private val api = DepthcastsApiClient()
 
-  private val _uiState = MutableStateFlow(DepthcastsUiState())
+  private val _uiState = MutableStateFlow(
+    DepthcastsUiState(
+      handsFreeInvokerEnabled = prefs.getBoolean("hands_free_invoker_enabled", false),
+      handsFreeStatus = if (prefs.getBoolean("hands_free_invoker_enabled", false)) {
+        "Standby (starts when playing)"
+      } else {
+        "Off"
+      },
+      pixelBudsTriggerEnabled = prefs.getBoolean(PlaybackService.KEY_PIXEL_BUDS_TRIGGER, true),
+    ),
+  )
   val uiState: StateFlow<DepthcastsUiState> = _uiState.asStateFlow()
 
   private var controllerFuture: ListenableFuture<MediaController>? = null
   private var mediaController: MediaController? = null
   private var ttsPlayer: MediaPlayer? = null
 
+  private val handsFreeInvoker = HandsFreeInvoker(
+    context = application,
+    onStatusChanged = { status ->
+      _uiState.update { state ->
+        state.copy(
+          handsFreeStatus = if (state.handsFreeInvokerEnabled) status else "Off",
+        )
+      }
+    },
+    onTrigger = { trailingQuestion ->
+      onHandsFreeKeywordTriggered(trailingQuestion)
+    },
+  )
+
   private val speeds = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f)
 
   init {
     connectMediaController()
     startPositionTicker()
+    observeHardwareButtonTriggers()
+  }
+
+  private fun observeHardwareButtonTriggers() {
+    viewModelScope.launch {
+      PlaybackService.unpackTriggerEvents.collect { timestampMs ->
+        openUnpack(atTimestampMs = timestampMs)
+        _uiState.update { it.copy(pendingAutoVoiceCapture = true) }
+      }
+    }
   }
 
   private fun connectMediaController() {
@@ -84,6 +125,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
           controller.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
               _uiState.update { it.copy(isPlaying = isPlaying) }
+              syncHandsFreeListener()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -327,7 +369,49 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     _uiState.update { it.copy(autoSpeakTts = next) }
   }
 
+  fun setHandsFreeInvokerEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean("hands_free_invoker_enabled", enabled).apply()
+    _uiState.update {
+      it.copy(
+        handsFreeInvokerEnabled = enabled,
+        handsFreeStatus = if (enabled) "Standby (starts when playing)" else "Off",
+      )
+    }
+    syncHandsFreeListener()
+  }
+
+  fun setPixelBudsTriggerEnabled(enabled: Boolean) {
+    prefs.edit().putBoolean(PlaybackService.KEY_PIXEL_BUDS_TRIGGER, enabled).apply()
+    _uiState.update { it.copy(pixelBudsTriggerEnabled = enabled) }
+  }
+
+  fun consumeAutoVoiceCapture() {
+    _uiState.update { it.copy(pendingAutoVoiceCapture = false) }
+  }
+
+  private fun syncHandsFreeListener() {
+    val s = _uiState.value
+    if (s.handsFreeInvokerEnabled && s.isPlaying && !s.isUnpackOpen && s.currentUser != null) {
+      handsFreeInvoker.start()
+    } else {
+      handsFreeInvoker.stop()
+      if (s.handsFreeInvokerEnabled) {
+        _uiState.update { it.copy(handsFreeStatus = "Standby (starts when playing)") }
+      }
+    }
+  }
+
+  private fun onHandsFreeKeywordTriggered(trailingQuestion: String?) {
+    openUnpack(atTimestampMs = null)
+    if (!trailingQuestion.isNullOrBlank()) {
+      sendUnpackPrompt(trailingQuestion)
+    } else {
+      _uiState.update { it.copy(pendingAutoVoiceCapture = true) }
+    }
+  }
+
   fun openUnpack(atTimestampMs: Long? = null) {
+    handsFreeInvoker.stop()
     mediaController?.pause()
     val anchor = atTimestampMs ?: _uiState.value.positionMs
     _uiState.update {
@@ -340,12 +424,13 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   fun closeUnpack(resumeWithRewind: Boolean = false) {
     stopTts()
-    _uiState.update { it.copy(isUnpackOpen = false) }
+    _uiState.update { it.copy(isUnpackOpen = false, pendingAutoVoiceCapture = false) }
     if (resumeWithRewind) {
       val rewindPos = (_uiState.value.unpackTimestampMs - 5_000L).coerceAtLeast(0L)
       seekToMs(rewindPos)
       mediaController?.play()
     }
+    syncHandsFreeListener()
   }
 
   fun sendUnpackPrompt(prompt: String) {
@@ -450,6 +535,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   override fun onCleared() {
+    handsFreeInvoker.stop()
     stopTts()
     controllerFuture?.let { MediaController.releaseFuture(it) }
     super.onCleared()

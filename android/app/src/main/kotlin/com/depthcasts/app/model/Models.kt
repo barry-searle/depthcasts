@@ -79,6 +79,7 @@ enum class AppTab(val label: String) {
   NextUp("Next Up"),
   Search("Search"),
   Following("Following"),
+  Settings("Settings"),
 }
 
 fun formatTimeMs(ms: Long): String {

@@ -29,11 +29,13 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,10 +46,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -94,6 +99,7 @@ import com.depthcasts.app.ui.theme.TextSecondary
 fun DepthcastsRootScreen(
   state: DepthcastsUiState,
   onSignInClick: () -> Unit,
+  onSignOutClick: () -> Unit,
   onRefreshEpisodes: () -> Unit,
   onSelectEpisode: (EpisodeRecord) -> Unit,
   onReorderNextUp: (Int, Int) -> Unit,
@@ -106,6 +112,8 @@ fun DepthcastsRootScreen(
   onOpenUnpack: (Long?) -> Unit,
   onCloseUnpack: (Boolean) -> Unit,
   onToggleAutoSpeak: () -> Unit,
+  onToggleHandsFreeInvoker: (Boolean) -> Unit,
+  onTogglePixelBudsTrigger: (Boolean) -> Unit,
   onSendUnpackPrompt: (String) -> Unit,
   onStartVoiceInput: () -> Unit,
 ) {
@@ -132,6 +140,7 @@ fun DepthcastsRootScreen(
             AppTab.NextUp -> Icons.AutoMirrored.Rounded.QueueMusic
             AppTab.Search -> Icons.Rounded.Search
             AppTab.Following -> Icons.Rounded.Subscriptions
+            AppTab.Settings -> Icons.Rounded.Settings
           }
           NavigationBarItem(
             selected = state.activeTab == tab,
@@ -190,6 +199,15 @@ fun DepthcastsRootScreen(
           selectedEpisodeId = state.selectedEpisode?.id,
           isLoading = state.isLoadingEpisodes,
           onSelectEpisode = onSelectEpisode,
+          modifier = Modifier.weight(1f),
+        )
+
+        AppTab.Settings -> SettingsTabContent(
+          state = state,
+          onToggleHandsFreeInvoker = onToggleHandsFreeInvoker,
+          onTogglePixelBudsTrigger = onTogglePixelBudsTrigger,
+          onToggleAutoSpeak = onToggleAutoSpeak,
+          onSignOutClick = onSignOutClick,
           modifier = Modifier.weight(1f),
         )
       }
@@ -936,6 +954,274 @@ private fun LibraryListContent(
   }
 }
 
+@Composable
+private fun SettingsTabContent(
+  state: DepthcastsUiState,
+  onToggleHandsFreeInvoker: (Boolean) -> Unit,
+  onTogglePixelBudsTrigger: (Boolean) -> Unit,
+  onToggleAutoSpeak: () -> Unit,
+  onSignOutClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  LazyColumn(
+    modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+    contentPadding = PaddingValues(vertical = 10.dp),
+  ) {
+    item {
+      Text(
+        text = "Settings",
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Bold,
+        color = TextPrimary,
+      )
+    }
+
+    // Hands-Free Keyword Invoker Setting (OFF by default)
+    item {
+      Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(
+          1.dp,
+          if (state.handsFreeInvokerEnabled) AccentCyan.copy(alpha = 0.5f) else ObsidianBorder,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.weight(1f).padding(end = 12.dp),
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(38.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(AccentIndigo.copy(alpha = 0.2f)),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Mic,
+                  contentDescription = null,
+                  tint = AccentCyan,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+              Spacer(Modifier.width(12.dp))
+              Column {
+                Text(
+                  text = "Hands-Free Voice Invoker",
+                  fontSize = 14.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  color = TextPrimary,
+                )
+                Text(
+                  text = "Say \"Depthcast unpack\" while listening to pause and talk without tapping.",
+                  fontSize = 11.sp,
+                  lineHeight = 15.sp,
+                  color = TextSecondary,
+                )
+              }
+            }
+
+            Switch(
+              checked = state.handsFreeInvokerEnabled,
+              onCheckedChange = onToggleHandsFreeInvoker,
+              colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = AccentIndigo,
+                uncheckedThumbColor = TextSecondary,
+                uncheckedTrackColor = ObsidianCard,
+              ),
+            )
+          }
+
+          Spacer(Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Surface(
+              color = ObsidianCard,
+              shape = RoundedCornerShape(10.dp),
+              border = BorderStroke(1.dp, ObsidianBorder),
+            ) {
+              Text(
+                text = "Wake phrase: \"Depthcast unpack\"",
+                fontSize = 11.sp,
+                color = AccentCyan,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+              )
+            }
+            Text(
+              text = state.handsFreeStatus,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Medium,
+              color = if (state.handsFreeInvokerEnabled) AccentCyan else TextMuted,
+            )
+          }
+          Spacer(Modifier.height(6.dp))
+          Text(
+            text = "Only listens on-device while audio is playing (off by default to save battery).",
+            fontSize = 10.sp,
+            color = TextMuted,
+          )
+        }
+      }
+    }
+
+    // Pixel Buds / Bluetooth Media Button Backup Trigger
+    item {
+      Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(
+          1.dp,
+          if (state.pixelBudsTriggerEnabled) AccentIndigo.copy(alpha = 0.5f) else ObsidianBorder,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(16.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+          ) {
+            Box(
+              modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(AccentIndigo.copy(alpha = 0.2f)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Headphones,
+                contentDescription = null,
+                tint = AccentCyan,
+                modifier = Modifier.size(20.dp),
+              )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column {
+              Text(
+                text = "Pixel Buds Button Trigger",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+              )
+              Text(
+                text = "Double-tap Pixel Buds (Next Track) or double-press Bluetooth Play/Pause to pause and open voice Unpack.",
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = TextSecondary,
+              )
+            }
+          }
+          Switch(
+            checked = state.pixelBudsTriggerEnabled,
+            onCheckedChange = onTogglePixelBudsTrigger,
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = Color.White,
+              checkedTrackColor = AccentIndigo,
+              uncheckedThumbColor = TextSecondary,
+              uncheckedTrackColor = ObsidianCard,
+            ),
+          )
+        }
+      }
+    }
+
+    // Spoken Chirp 3: HD Responses
+    item {
+      Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(16.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+              text = "Speak Unpack Responses",
+              fontSize = 14.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = TextPrimary,
+            )
+            Text(
+              text = "Read AI responses aloud using Google Cloud Chirp 3: HD voices.",
+              fontSize = 11.sp,
+              color = TextSecondary,
+            )
+          }
+          Switch(
+            checked = state.autoSpeakTts,
+            onCheckedChange = { onToggleAutoSpeak() },
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = Color.White,
+              checkedTrackColor = AccentIndigo,
+              uncheckedThumbColor = TextSecondary,
+              uncheckedTrackColor = ObsidianCard,
+            ),
+          )
+        }
+      }
+    }
+
+    // Account Card
+    item {
+      Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+          Text(
+            text = "Signed In Account",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = TextSecondary,
+          )
+          Spacer(Modifier.height(4.dp))
+          Text(
+            text = state.currentUser?.email ?: "",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = TextPrimary,
+          )
+          Text(
+            text = "Role: ${state.currentUser?.level ?: "user"}",
+            fontSize = 11.sp,
+            color = TextMuted,
+          )
+          Spacer(Modifier.height(12.dp))
+          OutlinedButton(
+            onClick = onSignOutClick,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, AccentRose.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Sign Out", color = AccentRose, fontSize = 13.sp)
+          }
+        }
+      }
+    }
+  }
+}
+
 @Preview(showBackground = true, backgroundColor = 0xFF090B10)
 @Composable
 private fun DepthcastsPlayerPreview() {
@@ -958,6 +1244,7 @@ private fun DepthcastsPlayerPreview() {
         playbackSpeed = 1.5f,
       ),
       onSignInClick = {},
+      onSignOutClick = {},
       onRefreshEpisodes = {},
       onSelectEpisode = {},
       onReorderNextUp = { _, _ -> },
@@ -970,6 +1257,8 @@ private fun DepthcastsPlayerPreview() {
       onOpenUnpack = {},
       onCloseUnpack = {},
       onToggleAutoSpeak = {},
+      onToggleHandsFreeInvoker = {},
+      onTogglePixelBudsTrigger = {},
       onSendUnpackPrompt = {},
       onStartVoiceInput = {},
     )

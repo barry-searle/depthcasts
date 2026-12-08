@@ -2,12 +2,22 @@ export interface CloudVoiceOption {
   id: string;
   name: string;
   accent: string;
-  gender: "Female" | "Male";
+  gender: "Female" | "Male" | "Custom";
   style: string;
-  tier: "Chirp 3 HD";
+  tier: "Chirp 3 HD" | "ElevenLabs Flash v2.5";
 }
 
+export const ELEVENLABS_DEFAULT_VOICE_ID = "mpPrE1ME25aX3XKAfjCD";
+
 export const CLOUD_TTS_VOICES: CloudVoiceOption[] = [
+  {
+    id: `elevenlabs:${ELEVENLABS_DEFAULT_VOICE_ID}`,
+    name: "ElevenLabs Voice",
+    accent: "ElevenLabs",
+    gender: "Custom",
+    style: "Ultra-low-latency ElevenLabs neural voice paired with Gemini",
+    tier: "ElevenLabs Flash v2.5",
+  },
   {
     id: "en-US-Chirp3-HD-Kore",
     name: "Kore",
@@ -106,7 +116,7 @@ export interface VoiceSettings {
 }
 
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
-  cloudVoiceId: "en-US-Chirp3-HD-Kore",
+  cloudVoiceId: `elevenlabs:${ELEVENLABS_DEFAULT_VOICE_ID}`,
   rate: 1.05,
   autoSpeak: true,
   conversationalMode: true,

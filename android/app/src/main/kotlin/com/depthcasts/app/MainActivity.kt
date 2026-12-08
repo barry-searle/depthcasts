@@ -1,7 +1,9 @@
 package com.depthcasts.app
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
@@ -9,7 +11,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -38,6 +42,16 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  private val micPermissionLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    if (granted) {
+      viewModel.setHandsFreeInvokerEnabled(true)
+    } else {
+      viewModel.setHandsFreeInvokerEnabled(false)
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
@@ -45,9 +59,19 @@ class MainActivity : ComponentActivity() {
     setContent {
       DepthcastsTheme {
         val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+        // Automatically open voice capture when triggered via "Depthcast unpack" keyword
+        LaunchedEffect(state.pendingAutoVoiceCapture) {
+          if (state.pendingAutoVoiceCapture) {
+            viewModel.consumeAutoVoiceCapture()
+            launchVoiceRecognition()
+          }
+        }
+
         DepthcastsRootScreen(
           state = state,
           onSignInClick = { launchGoogleSignIn() },
+          onSignOutClick = { viewModel.signOut() },
           onRefreshEpisodes = { viewModel.refreshEpisodes() },
           onSelectEpisode = { viewModel.selectEpisode(it) },
           onReorderNextUp = { from, to -> viewModel.reorderNextUp(from, to) },
@@ -60,10 +84,28 @@ class MainActivity : ComponentActivity() {
           onOpenUnpack = { viewModel.openUnpack(it) },
           onCloseUnpack = { resume -> viewModel.closeUnpack(resume) },
           onToggleAutoSpeak = { viewModel.toggleAutoSpeak() },
+          onToggleHandsFreeInvoker = { enabled -> handleHandsFreeToggle(enabled) },
+          onTogglePixelBudsTrigger = { enabled -> viewModel.setPixelBudsTriggerEnabled(enabled) },
           onSendUnpackPrompt = { viewModel.sendUnpackPrompt(it) },
           onStartVoiceInput = { launchVoiceRecognition() },
         )
       }
+    }
+  }
+
+  private fun handleHandsFreeToggle(enabled: Boolean) {
+    if (!enabled) {
+      viewModel.setHandsFreeInvokerEnabled(false)
+      return
+    }
+    val hasMic = ContextCompat.checkSelfPermission(
+      this,
+      Manifest.permission.RECORD_AUDIO,
+    ) == PackageManager.PERMISSION_GRANTED
+    if (hasMic) {
+      viewModel.setHandsFreeInvokerEnabled(true)
+    } else {
+      micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
   }
 
