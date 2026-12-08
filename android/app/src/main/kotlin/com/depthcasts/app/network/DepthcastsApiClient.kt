@@ -5,9 +5,12 @@ import com.depthcasts.app.model.EpisodeRecord
 import com.depthcasts.app.model.EpisodesResponse
 import com.depthcasts.app.model.MobileAuthRequest
 import com.depthcasts.app.model.MobileAuthResponse
+import com.depthcasts.app.model.PlaybackStateResponse
+import com.depthcasts.app.model.PlaybackUpdateRequest
 import com.depthcasts.app.model.TtsRequest
 import com.depthcasts.app.model.UnpackMessage
 import com.depthcasts.app.model.UnpackRequest
+import com.depthcasts.app.model.UserPlaybackState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -140,6 +143,33 @@ class DepthcastsApiClient(
       }
       res.body?.bytes() ?: ByteArray(0)
     }
+  }
+
+  suspend fun fetchPlaybackState(): UserPlaybackState = withContext(Dispatchers.IO) {
+    val req = Request.Builder()
+      .url("$baseUrl/api/playback")
+      .withAuth()
+      .get()
+      .build()
+
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) {
+        throw IOException("Failed to fetch playback state (${res.code})")
+      }
+      json.decodeFromString(PlaybackStateResponse.serializer(), text).state
+    }
+  }
+
+  suspend fun savePlaybackState(update: PlaybackUpdateRequest): Unit = withContext(Dispatchers.IO) {
+    val bodyStr = json.encodeToString(PlaybackUpdateRequest.serializer(), update)
+    val req = Request.Builder()
+      .url("$baseUrl/api/playback")
+      .withAuth()
+      .put(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+
+    client.newCall(req).execute().use { /* fire-and-forget sync */ }
   }
 
   /**

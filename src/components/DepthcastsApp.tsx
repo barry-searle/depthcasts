@@ -90,6 +90,40 @@ export function DepthcastsApp({
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const isProcessingQueueRef = useRef(false);
   const activeTranscribeAbortRef = useRef<{ episodeId: string; controller: AbortController } | null>(null);
+  const cloudProgressRef = useRef<Record<string, { positionMs: number; updatedAt?: string }>>({});
+  const lastCloudSyncAtRef = useRef<number>(0);
+
+  const syncPlaybackToCloud = useCallback(
+    (
+      payload: {
+        episodeId?: string;
+        positionMs?: number;
+        durationMs?: number;
+        playbackRate?: number;
+        lastEpisodeId?: string;
+        nextUpOrder?: string[];
+      },
+      force = false
+    ) => {
+      const now = Date.now();
+      if (!force && now - lastCloudSyncAtRef.current < 10_000) return;
+      lastCloudSyncAtRef.current = now;
+
+      if (payload.episodeId && typeof payload.positionMs === "number") {
+        cloudProgressRef.current[payload.episodeId] = {
+          positionMs: payload.positionMs,
+          updatedAt: new Date(now).toISOString(),
+        };
+      }
+
+      fetch("/api/playback", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    },
+    []
+  );
 
   // Following podcasts state
   const [followedPodcasts, setFollowedPodcasts] = useState<FollowedPodcast[]>([]);
@@ -185,6 +219,102 @@ export function DepthcastsApp({
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
 
+  // Hydrate per-user cross-device playback position & Next Up order from Firestore
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/playback");
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          state?: {
+            lastEpisodeId?: string;
+            nextUpOrder?: string[];
+            progressByEpisode?: Record<string, { positionMs: number; updatedAt?: string }>;
+          };
+        };
+        if (cancelled || !data.state) return;
+
+        const prog = data.state.progressByEpisode || {};
+        cloudProgressRef.current = prog;
+
+        // Restore synced Next Up queue order
+        if (Array.isArray(data.state.nextUpOrder) && data.state.nextUpOrder.length > 0) {
+          const eps = episodesRef.current;
+          const byId = new Map(eps.map((e) => [e.id, e]));
+          const restoredQueue: QueueItem[] = [];
+          for (const id of data.state.nextUpOrder) {
+            const ep = byId.get(id);
+            if (!ep) continue;
+            const hasSegs = ep.segments.length > 0;
+            restoredQueue.push({
+              episodeId: ep.id,
+              status: hasSegs ? "ready" : "queued",
+              progressPct: hasSegs ? 100 : 0,
+              statusMessage: hasSegs ? "Ready" : "Queued",
+            });
+          }
+          if (restoredQueue.length > 0) {
+            setQueue((prev) => (prev.length === 0 ? restoredQueue : prev));
+          }
+        }
+
+        // Restore last played episode & resume timestamp across devices
+        const lastId = data.state.lastEpisodeId;
+        const lastEp = lastId ? episodesRef.current.find((e) => e.id === lastId) : undefined;
+        if (lastEp && lastEp.id !== activeEpisode.id) {
+          const savedMs = prog[lastEp.id]?.positionMs || 0;
+          if (savedMs > 0) {
+            pendingSeekMsRef.current = savedMs;
+          }
+          setActiveEpisode(lastEp);
+        } else if (activeEpisode && prog[activeEpisode.id]?.positionMs) {
+          const cloudMs = prog[activeEpisode.id].positionMs;
+          const audio = audioRef.current;
+          if (audio && audio.paused && audio.currentTime < 2 && cloudMs > 2000) {
+            audio.currentTime = cloudMs / 1000;
+            setCurrentTimeMs(cloudMs);
+            setSeekTrigger((n) => n + 1);
+          }
+        }
+      } catch {
+        // ignore offline/unauthenticated error
+      }
+    })();
+
+    const onPageHide = () => {
+      const audio = audioRef.current;
+      if (!audio || !activeEpisode) return;
+      const ms = Math.round(audio.currentTime * 1000);
+      if (ms <= 0) return;
+      try {
+        navigator.sendBeacon(
+          "/api/playback",
+          new Blob(
+            [
+              JSON.stringify({
+                episodeId: activeEpisode.id,
+                lastEpisodeId: activeEpisode.id,
+                positionMs: ms,
+                durationMs: Math.round((audio.duration || 0) * 1000),
+                playbackRate: audio.playbackRate,
+              }),
+            ],
+            { type: "application/json" }
+          )
+        );
+      } catch {
+        // ignore
+      }
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("pagehide", onPageHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Restore saved playback position whenever activeEpisode changes
   useEffect(() => {
     const audio = audioRef.current;
@@ -195,13 +325,18 @@ export function DepthcastsApp({
       restoredMs = pendingSeekMsRef.current;
       pendingSeekMsRef.current = null;
     } else {
-      try {
-        const saved = Number(localStorage.getItem(`intellicast:pos:${activeEpisode.id}`));
-        if (Number.isFinite(saved) && saved > 0) {
-          restoredMs = saved;
+      const cloudMs = cloudProgressRef.current[activeEpisode.id]?.positionMs;
+      if (typeof cloudMs === "number" && cloudMs > 0) {
+        restoredMs = cloudMs;
+      } else {
+        try {
+          const saved = Number(localStorage.getItem(`intellicast:pos:${activeEpisode.id}`));
+          if (Number.isFinite(saved) && saved > 0) {
+            restoredMs = saved;
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
       }
     }
 
@@ -634,9 +769,10 @@ export function DepthcastsApp({
       const next = [...prev];
       const [moved] = next.splice(fromIndex, 1);
       next.splice(toIndex, 0, moved);
+      syncPlaybackToCloud({ nextUpOrder: next.map((q) => q.episodeId) }, true);
       return next;
     });
-  }, []);
+  }, [syncPlaybackToCloud]);
 
   const handleEpisodeEnded = useCallback(() => {
     setIsPlaying(false);
@@ -1048,10 +1184,30 @@ export function DepthcastsApp({
             } catch {
               // ignore
             }
+            syncPlaybackToCloud({
+              episodeId: activeEpisode.id,
+              lastEpisodeId: activeEpisode.id,
+              positionMs: ms,
+              durationMs: Math.round((e.currentTarget.duration || 0) * 1000),
+              playbackRate,
+            });
           }
         }}
         onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
+        onPause={(e) => {
+          setIsPlaying(false);
+          const ms = Math.round(e.currentTarget.currentTime * 1000);
+          syncPlaybackToCloud(
+            {
+              episodeId: activeEpisode.id,
+              lastEpisodeId: activeEpisode.id,
+              positionMs: ms,
+              durationMs: Math.round((e.currentTarget.duration || 0) * 1000),
+              playbackRate,
+            },
+            true
+          );
+        }}
         onEnded={handleEpisodeEnded}
       />
 

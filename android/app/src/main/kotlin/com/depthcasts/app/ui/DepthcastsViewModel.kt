@@ -12,8 +12,10 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.depthcasts.app.model.AppTab
+import com.depthcasts.app.model.EpisodePlaybackProgress
 import com.depthcasts.app.model.EpisodeRecord
 import com.depthcasts.app.model.MobileUser
+import com.depthcasts.app.model.PlaybackUpdateRequest
 import com.depthcasts.app.model.PlayerLayoutMode
 import com.depthcasts.app.model.TranscriptSegment
 import com.depthcasts.app.model.UnpackMessage
@@ -80,6 +82,8 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   private var controllerFuture: ListenableFuture<MediaController>? = null
   private var mediaController: MediaController? = null
   private var ttsPlayer: MediaPlayer? = null
+  private var cloudProgressByEpisode: MutableMap<String, EpisodePlaybackProgress> = mutableMapOf()
+  private var lastCloudSyncAtMs: Long = 0L
 
   private val handsFreeInvoker = HandsFreeInvoker(
     context = application,
@@ -126,6 +130,9 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
             override fun onIsPlayingChanged(isPlaying: Boolean) {
               _uiState.update { it.copy(isPlaying = isPlaying) }
               syncHandsFreeListener()
+              if (!isPlaying) {
+                syncPlaybackToCloud(force = true)
+              }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -153,6 +160,9 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
             } else {
               it
             }
+          }
+          if (player.isPlaying && pos > 0L) {
+            syncPlaybackToCloud(force = false)
           }
         }
         delay(500)
@@ -203,15 +213,31 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       _uiState.update { it.copy(isLoadingEpisodes = true, statusMessage = null) }
       runCatching { api.fetchEpisodes() }
         .onSuccess { list ->
+          val playbackState = runCatching { api.fetchPlaybackState() }.getOrNull()
+          if (playbackState != null) {
+            cloudProgressByEpisode.putAll(playbackState.progressByEpisode)
+          }
+
           val current = _uiState.value.selectedEpisode
-          val nextSelected = current?.let { sel -> list.find { it.id == sel.id } }
-            ?: list.firstOrNull()
-          // Preserve existing Next Up custom order and append any newly discovered episodes
-          val existingQueue = _uiState.value.nextUpQueue
           val byId = list.associateBy { it.id }
-          val preserved = existingQueue.mapNotNull { byId[it.id] }
+
+          // Pick last played episode from Firestore on initial load
+          val nextSelected = current?.let { sel -> byId[sel.id] }
+            ?: playbackState?.lastEpisodeId?.let { byId[it] }
+            ?: list.firstOrNull()
+
+          // Restore cloud-synced Next Up order if present, else preserve local order
+          val existingQueue = _uiState.value.nextUpQueue
+          val preferredOrderIds = when {
+            existingQueue.isNotEmpty() -> existingQueue.map { it.id }
+            !playbackState?.nextUpOrder.isNullOrEmpty() -> playbackState!!.nextUpOrder!!
+            else -> emptyList()
+          }
+          val preserved = preferredOrderIds.mapNotNull { byId[it] }
           val preservedIds = preserved.map { it.id }.toSet()
           val mergedQueue = preserved + list.filter { it.id !in preservedIds }
+
+          val restoredPosMs = nextSelected?.let { cloudProgressByEpisode[it.id]?.positionMs } ?: 0L
 
           _uiState.update {
             it.copy(
@@ -219,10 +245,11 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               episodes = list,
               nextUpQueue = mergedQueue,
               selectedEpisode = nextSelected,
+              positionMs = if (current == null) restoredPosMs else it.positionMs,
             )
           }
           if (current == null && nextSelected != null) {
-            loadEpisodeAudio(nextSelected, autoPlay = false)
+            loadEpisodeAudio(nextSelected, autoPlay = false, startPositionMs = restoredPosMs)
           }
           processNextPendingTranscription()
         }
@@ -238,19 +265,25 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun selectEpisode(episode: EpisodeRecord, autoPlay: Boolean = true) {
+    val savedPosMs = cloudProgressByEpisode[episode.id]?.positionMs ?: 0L
     _uiState.update {
       it.copy(
         selectedEpisode = episode,
         activeTab = AppTab.Player,
         unpackMessages = emptyList(),
-        positionMs = 0L,
+        positionMs = savedPosMs,
         durationMs = ((episode.durationSec ?: 0.0) * 1000.0).toLong(),
       )
     }
-    loadEpisodeAudio(episode, autoPlay = autoPlay)
+    loadEpisodeAudio(episode, autoPlay = autoPlay, startPositionMs = savedPosMs)
+    syncPlaybackToCloud(force = true)
   }
 
-  private fun loadEpisodeAudio(episode: EpisodeRecord, autoPlay: Boolean) {
+  private fun loadEpisodeAudio(
+    episode: EpisodeRecord,
+    autoPlay: Boolean,
+    startPositionMs: Long = 0L,
+  ) {
     if (episode.audioUrl.isBlank()) return
     val controller = mediaController ?: return
     val metadata = MediaMetadata.Builder()
@@ -263,7 +296,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       .setUri(episode.audioUrl)
       .setMediaMetadata(metadata)
       .build()
-    controller.setMediaItem(item)
+    controller.setMediaItem(item, startPositionMs.coerceAtLeast(0L))
     controller.prepare()
     controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
     if (autoPlay) controller.play()
@@ -287,12 +320,14 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     val target = (controller.currentPosition + deltaSec * 1000L).coerceAtLeast(0L)
     controller.seekTo(target)
     _uiState.update { it.copy(positionMs = target) }
+    syncPlaybackToCloud(force = true)
   }
 
   fun seekToMs(ms: Long) {
     val target = ms.coerceAtLeast(0L)
     mediaController?.seekTo(target)
     _uiState.update { it.copy(positionMs = target) }
+    syncPlaybackToCloud(force = true)
   }
 
   fun cyclePlaybackSpeed() {
@@ -320,7 +355,39 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       list.add(toIndex, moved)
       state.copy(nextUpQueue = list)
     }
+    syncPlaybackToCloud(force = true, includeNextUpOrder = true)
     processNextPendingTranscription()
+  }
+
+  private fun syncPlaybackToCloud(force: Boolean = false, includeNextUpOrder: Boolean = false) {
+    val state = _uiState.value
+    if (state.currentUser == null) return
+    val now = System.currentTimeMillis()
+    if (!force && now - lastCloudSyncAtMs < 10_000L) return
+    lastCloudSyncAtMs = now
+
+    val epId = state.selectedEpisode?.id
+    val pos = state.positionMs
+    if (epId != null) {
+      cloudProgressByEpisode[epId] = EpisodePlaybackProgress(
+        episodeId = epId,
+        positionMs = pos,
+        durationMs = state.durationMs,
+        playbackRate = state.playbackSpeed,
+      )
+    }
+
+    val req = PlaybackUpdateRequest(
+      episodeId = epId,
+      positionMs = if (epId != null) pos else null,
+      durationMs = if (epId != null && state.durationMs > 0) state.durationMs else null,
+      playbackRate = state.playbackSpeed,
+      lastEpisodeId = epId,
+      nextUpOrder = if (includeNextUpOrder) state.nextUpQueue.map { it.id } else null,
+    )
+    viewModelScope.launch {
+      runCatching { api.savePlaybackState(req) }
+    }
   }
 
   private fun playNextInQueue() {

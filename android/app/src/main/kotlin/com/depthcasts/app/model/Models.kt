@@ -68,6 +68,39 @@ data class TtsRequest(
   val text: String,
 )
 
+@Serializable
+data class EpisodePlaybackProgress(
+  val episodeId: String = "",
+  val positionMs: Long = 0L,
+  val durationMs: Long? = null,
+  val playbackRate: Float? = null,
+  val updatedAt: String = "",
+)
+
+@Serializable
+data class UserPlaybackState(
+  val lastEpisodeId: String? = null,
+  val nextUpOrder: List<String>? = null,
+  val progressByEpisode: Map<String, EpisodePlaybackProgress> = emptyMap(),
+  val updatedAt: String = "",
+)
+
+@Serializable
+data class PlaybackStateResponse(
+  val email: String = "",
+  val state: UserPlaybackState = UserPlaybackState(),
+)
+
+@Serializable
+data class PlaybackUpdateRequest(
+  val episodeId: String? = null,
+  val positionMs: Long? = null,
+  val durationMs: Long? = null,
+  val playbackRate: Float? = null,
+  val lastEpisodeId: String? = null,
+  val nextUpOrder: List<String>? = null,
+)
+
 enum class PlayerLayoutMode {
   Split,
   Artwork,
