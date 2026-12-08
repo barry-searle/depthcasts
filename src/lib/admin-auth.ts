@@ -155,13 +155,22 @@ export async function exchangeGoogleAuthCode(
   };
 }
 
+export function extractSessionToken(request: NextRequest): string | undefined {
+  const authHeader = request.headers.get("authorization");
+  if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  return request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
+}
+
 /**
- * Verifies the incoming request has a valid signed session cookie AND that the
- * user exists in the Firestore `users` table (either "admin" or "user").
+ * Verifies the incoming request has a valid signed session cookie or Bearer token
+ * AND that the user exists in the Firestore `users` table (either "admin" or "user").
  */
 export async function requireUser(request: NextRequest): Promise<AdminUser | null> {
-  const cookieVal = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
-  const session = parseSignedSessionToken(cookieVal);
+  const token = extractSessionToken(request);
+  const session = parseSignedSessionToken(token);
   if (!session) return null;
 
   const user = await getUserByEmail(session.email);

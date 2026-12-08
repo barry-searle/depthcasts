@@ -1,0 +1,791 @@
+package com.depthcasts.app.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.depthcasts.app.model.AppTab
+import com.depthcasts.app.model.EpisodeRecord
+import com.depthcasts.app.model.PlayerLayoutMode
+import com.depthcasts.app.model.TranscriptSegment
+import com.depthcasts.app.model.formatTimeMs
+import com.depthcasts.app.ui.theme.AccentAmber
+import com.depthcasts.app.ui.theme.AccentCyan
+import com.depthcasts.app.ui.theme.AccentIndigo
+import com.depthcasts.app.ui.theme.AccentRose
+import com.depthcasts.app.ui.theme.DepthcastsTheme
+import com.depthcasts.app.ui.theme.ObsidianBg
+import com.depthcasts.app.ui.theme.ObsidianBorder
+import com.depthcasts.app.ui.theme.ObsidianCard
+import com.depthcasts.app.ui.theme.ObsidianSurface
+import com.depthcasts.app.ui.theme.TextMuted
+import com.depthcasts.app.ui.theme.TextPrimary
+import com.depthcasts.app.ui.theme.TextSecondary
+
+@Composable
+fun DepthcastsRootScreen(
+  state: DepthcastsUiState,
+  onSignInClick: () -> Unit,
+  onRefreshEpisodes: () -> Unit,
+  onSelectEpisode: (EpisodeRecord) -> Unit,
+  onSelectTab: (AppTab) -> Unit,
+  onSelectLayoutMode: (PlayerLayoutMode) -> Unit,
+  onTogglePlayPause: () -> Unit,
+  onSkipSeconds: (Int) -> Unit,
+  onSeekToMs: (Long) -> Unit,
+  onCycleSpeed: () -> Unit,
+  onOpenUnpack: (Long?) -> Unit,
+  onCloseUnpack: (Boolean) -> Unit,
+  onToggleAutoSpeak: () -> Unit,
+  onSendUnpackPrompt: (String) -> Unit,
+  onStartVoiceInput: () -> Unit,
+) {
+  if (state.currentUser == null) {
+    SignInScreen(
+      isAuthenticating = state.isAuthenticating,
+      error = state.authError,
+      onSignInClick = onSignInClick,
+    )
+    return
+  }
+
+  Scaffold(
+    containerColor = ObsidianBg,
+    contentColor = TextPrimary,
+    bottomBar = {
+      NavigationBar(
+        containerColor = ObsidianSurface,
+        contentColor = TextPrimary,
+      ) {
+        AppTab.entries.forEach { tab ->
+          val icon = when (tab) {
+            AppTab.Player -> Icons.Rounded.Headphones
+            AppTab.NextUp -> Icons.Rounded.QueueMusic
+            AppTab.Search -> Icons.Rounded.Search
+            AppTab.Following -> Icons.Rounded.Subscriptions
+          }
+          NavigationBarItem(
+            selected = state.activeTab == tab,
+            onClick = { onSelectTab(tab) },
+            icon = { Icon(icon, contentDescription = tab.label) },
+            label = { Text(tab.label, fontSize = 11.sp) },
+            colors = NavigationBarItemDefaults.colors(
+              selectedIconColor = AccentCyan,
+              selectedTextColor = AccentCyan,
+              unselectedIconColor = TextMuted,
+              unselectedTextColor = TextMuted,
+              indicatorColor = AccentIndigo.copy(alpha = 0.22f),
+            ),
+          )
+        }
+      }
+    },
+  ) { innerPadding ->
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(innerPadding),
+    ) {
+      TopBrandBar(
+        layoutMode = state.layoutMode,
+        showModeToggle = state.activeTab == AppTab.Player,
+        onSelectLayoutMode = onSelectLayoutMode,
+        onRefresh = onRefreshEpisodes,
+      )
+
+      when (state.activeTab) {
+        AppTab.Player -> PlayerTabContent(
+          state = state,
+          onTogglePlayPause = onTogglePlayPause,
+          onSkipSeconds = onSkipSeconds,
+          onSeekToMs = onSeekToMs,
+          onCycleSpeed = onCycleSpeed,
+          onOpenUnpack = onOpenUnpack,
+          modifier = Modifier.weight(1f),
+        )
+
+        AppTab.NextUp -> LibraryListContent(
+          title = "Library & Next Up",
+          episodes = state.episodes,
+          selectedEpisodeId = state.selectedEpisode?.id,
+          isLoading = state.isLoadingEpisodes,
+          onSelectEpisode = onSelectEpisode,
+          modifier = Modifier.weight(1f),
+        )
+
+        AppTab.Search, AppTab.Following -> LibraryListContent(
+          title = if (state.activeTab == AppTab.Search) "Search Episodes" else "Followed Shows",
+          episodes = state.episodes,
+          selectedEpisodeId = state.selectedEpisode?.id,
+          isLoading = state.isLoadingEpisodes,
+          onSelectEpisode = onSelectEpisode,
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
+  }
+
+  if (state.isUnpackOpen) {
+    val activeSeg = state.selectedEpisode?.segments?.lastOrNull { it.startMs <= state.unpackTimestampMs }
+      ?: state.selectedEpisode?.segments?.firstOrNull()
+    UnpackBottomSheet(
+      timestampMs = state.unpackTimestampMs,
+      activeSegment = activeSeg,
+      messages = state.unpackMessages,
+      isStreaming = state.isUnpackStreaming,
+      isSpeakingTts = state.isSpeakingTts,
+      autoSpeakTts = state.autoSpeakTts,
+      onToggleAutoSpeak = onToggleAutoSpeak,
+      onSendPrompt = onSendUnpackPrompt,
+      onStartVoiceInput = onStartVoiceInput,
+      onResumeWithRewind = { onCloseUnpack(true) },
+      onDismiss = { onCloseUnpack(false) },
+    )
+  }
+}
+
+@Composable
+private fun SignInScreen(
+  isAuthenticating: Boolean,
+  error: String?,
+  onSignInClick: () -> Unit,
+) {
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(ObsidianBg)
+      .padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Surface(
+      color = ObsidianSurface,
+      shape = RoundedCornerShape(28.dp),
+      border = BorderStroke(1.dp, ObsidianBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(
+        modifier = Modifier.padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Box(
+          modifier = Modifier
+            .size(64.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(AccentIndigo, AccentCyan))),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.GraphicEq,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(34.dp),
+          )
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+          text = "Depthcasts",
+          fontSize = 24.sp,
+          fontWeight = FontWeight.Bold,
+          color = TextPrimary,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+          text = "Sign in with your approved Google account to listen and unpack episodes.",
+          fontSize = 13.sp,
+          color = TextSecondary,
+        )
+
+        if (!error.isNullOrBlank()) {
+          Spacer(Modifier.height(16.dp))
+          Surface(
+            color = AccentRose.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, AccentRose.copy(alpha = 0.4f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = error,
+              color = AccentRose,
+              fontSize = 12.sp,
+              modifier = Modifier.padding(12.dp),
+            )
+          }
+        }
+
+        Spacer(Modifier.height(22.dp))
+        Button(
+          onClick = onSignInClick,
+          enabled = !isAuthenticating,
+          shape = RoundedCornerShape(18.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo),
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp),
+        ) {
+          if (isAuthenticating) {
+            CircularProgressIndicator(
+              color = Color.White,
+              strokeWidth = 2.dp,
+              modifier = Modifier.size(20.dp),
+            )
+          } else {
+            Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Continue with Google", fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun TopBrandBar(
+  layoutMode: PlayerLayoutMode,
+  showModeToggle: Boolean,
+  onSelectLayoutMode: (PlayerLayoutMode) -> Unit,
+  onRefresh: () -> Unit,
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Icon(
+        imageVector = Icons.Rounded.GraphicEq,
+        contentDescription = null,
+        tint = AccentCyan,
+        modifier = Modifier.size(22.dp),
+      )
+      Spacer(Modifier.width(8.dp))
+      Text(
+        text = "Depthcasts",
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Bold,
+        color = TextPrimary,
+      )
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      if (showModeToggle) {
+        Surface(
+          color = ObsidianSurface,
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, ObsidianBorder),
+        ) {
+          Row(modifier = Modifier.padding(2.dp)) {
+            listOf(
+              PlayerLayoutMode.Split to "Split",
+              PlayerLayoutMode.Artwork to "Art",
+              PlayerLayoutMode.Transcript to "Text",
+            ).forEach { (mode, label) ->
+              val selected = layoutMode == mode
+              Surface(
+                onClick = { onSelectLayoutMode(mode) },
+                color = if (selected) AccentIndigo.copy(alpha = 0.3f) else Color.Transparent,
+                shape = RoundedCornerShape(10.dp),
+              ) {
+                Text(
+                  text = label,
+                  color = if (selected) TextPrimary else TextSecondary,
+                  fontSize = 11.sp,
+                  fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+              }
+            }
+          }
+        }
+        Spacer(Modifier.width(4.dp))
+      }
+      IconButton(onClick = onRefresh) {
+        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = TextSecondary)
+      }
+    }
+  }
+}
+
+@Composable
+private fun PlayerTabContent(
+  state: DepthcastsUiState,
+  onTogglePlayPause: () -> Unit,
+  onSkipSeconds: (Int) -> Unit,
+  onSeekToMs: (Long) -> Unit,
+  onCycleSpeed: () -> Unit,
+  onOpenUnpack: (Long?) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val episode = state.selectedEpisode
+  Column(modifier = modifier.fillMaxWidth()) {
+    if (episode == null) {
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+      ) {
+        if (state.isLoadingEpisodes) {
+          CircularProgressIndicator(color = AccentCyan)
+        } else {
+          Text("Select an episode in Next Up to start listening.", color = TextSecondary)
+        }
+      }
+    } else {
+      // Episode header card
+      if (state.layoutMode != PlayerLayoutMode.Transcript) {
+        Surface(
+          color = ObsidianSurface,
+          shape = RoundedCornerShape(20.dp),
+          border = BorderStroke(1.dp, ObsidianBorder),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            AsyncImage(
+              model = episode.artworkUrl,
+              contentDescription = episode.title,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier
+                .size(if (state.layoutMode == PlayerLayoutMode.Artwork) 96.dp else 56.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(ObsidianCard),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = episode.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Spacer(Modifier.height(2.dp))
+              Text(
+                text = episode.podcastTitle,
+                fontSize = 12.sp,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+              onClick = onCycleSpeed,
+              color = ObsidianCard,
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, ObsidianBorder),
+            ) {
+              Text(
+                text = "${state.playbackSpeed}×",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AccentCyan,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              )
+            }
+          }
+        }
+      }
+
+      // Synced transcript list
+      if (state.layoutMode != PlayerLayoutMode.Artwork) {
+        val listState = rememberLazyListState()
+        val activeIndex = episode.segments.indexOfLast { it.startMs <= state.positionMs }
+          .coerceAtLeast(0)
+
+        LaunchedEffect(activeIndex, state.isPlaying) {
+          if (state.isPlaying && episode.segments.isNotEmpty()) {
+            listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
+          }
+        }
+
+        LazyColumn(
+          state = listState,
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+          contentPadding = PaddingValues(vertical = 8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          itemsIndexed(episode.segments) { idx, seg ->
+            val isActive = idx == activeIndex
+            TranscriptRow(
+              segment = seg,
+              isActive = isActive,
+              onSeek = { onSeekToMs(seg.startMs) },
+              onUnpack = { onOpenUnpack(seg.startMs + 2000L) },
+            )
+          }
+        }
+      } else {
+        Spacer(Modifier.weight(1f))
+      }
+
+      // Docked transport bar + Unpack CTA
+      TransportControlsBar(
+        positionMs = state.positionMs,
+        durationMs = state.durationMs,
+        isPlaying = state.isPlaying,
+        onTogglePlayPause = onTogglePlayPause,
+        onSkipSeconds = onSkipSeconds,
+        onSeekToMs = onSeekToMs,
+        onOpenUnpack = { onOpenUnpack(null) },
+      )
+    }
+  }
+}
+
+@Composable
+private fun TranscriptRow(
+  segment: TranscriptSegment,
+  isActive: Boolean,
+  onSeek: () -> Unit,
+  onUnpack: () -> Unit,
+) {
+  Surface(
+    color = if (isActive) ObsidianCard else Color.Transparent,
+    shape = RoundedCornerShape(14.dp),
+    border = if (isActive) BorderStroke(1.dp, AccentIndigo.copy(alpha = 0.55f)) else null,
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onSeek),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.Top,
+    ) {
+      if (isActive) {
+        Box(
+          modifier = Modifier
+            .width(3.dp)
+            .height(38.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(AccentIndigo),
+        )
+        Spacer(Modifier.width(10.dp))
+      }
+      Column(modifier = Modifier.weight(1f)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = buildString {
+              append(formatTimeMs(segment.startMs))
+              if (!segment.speaker.isNullOrBlank()) {
+                append(" · ")
+                append(segment.speaker)
+              }
+            },
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isActive) AccentCyan else TextMuted,
+          )
+          Surface(
+            onClick = onUnpack,
+            color = AccentAmber.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(8.dp),
+          ) {
+            Text(
+              text = "Unpack",
+              fontSize = 10.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = AccentAmber,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+          }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = segment.text,
+          fontSize = 14.sp,
+          lineHeight = 20.sp,
+          color = if (isActive) TextPrimary else TextSecondary,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun TransportControlsBar(
+  positionMs: Long,
+  durationMs: Long,
+  isPlaying: Boolean,
+  onTogglePlayPause: () -> Unit,
+  onSkipSeconds: (Int) -> Unit,
+  onSeekToMs: (Long) -> Unit,
+  onOpenUnpack: () -> Unit,
+) {
+  Surface(
+    color = ObsidianSurface,
+    border = BorderStroke(1.dp, ObsidianBorder),
+    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 18.dp, vertical = 12.dp),
+    ) {
+      val safeDuration = durationMs.coerceAtLeast(1L)
+      val fraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+      Slider(
+        value = fraction,
+        onValueChange = { onSeekToMs((it * safeDuration).toLong()) },
+        colors = SliderDefaults.colors(
+          thumbColor = AccentCyan,
+          activeTrackColor = AccentIndigo,
+          inactiveTrackColor = ObsidianCard,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(formatTimeMs(positionMs), fontSize = 11.sp, color = TextSecondary)
+        Text(formatTimeMs(durationMs), fontSize = 11.sp, color = TextSecondary)
+      }
+      Spacer(Modifier.height(8.dp))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(onClick = { onSkipSeconds(-15) }) {
+            Icon(Icons.Rounded.Replay10, contentDescription = "Rewind 15s", tint = TextPrimary)
+          }
+          Spacer(Modifier.width(4.dp))
+          IconButton(
+            onClick = onTogglePlayPause,
+            modifier = Modifier
+              .size(52.dp)
+              .clip(CircleShape)
+              .background(TextPrimary),
+          ) {
+            Icon(
+              imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+              contentDescription = if (isPlaying) "Pause" else "Play",
+              tint = ObsidianBg,
+              modifier = Modifier.size(30.dp),
+            )
+          }
+          Spacer(Modifier.width(4.dp))
+          IconButton(onClick = { onSkipSeconds(15) }) {
+            Icon(Icons.Rounded.Forward10, contentDescription = "Forward 15s", tint = TextPrimary)
+          }
+        }
+
+        Surface(
+          onClick = onOpenUnpack,
+          shape = RoundedCornerShape(24.dp),
+          color = Color.Transparent,
+        ) {
+          Row(
+            modifier = Modifier
+              .background(
+                Brush.horizontalGradient(listOf(AccentIndigo, AccentCyan)),
+                shape = RoundedCornerShape(24.dp),
+              )
+              .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.AutoAwesome,
+              contentDescription = null,
+              tint = Color.White,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = "Unpack",
+              color = Color.White,
+              fontWeight = FontWeight.Bold,
+              fontSize = 14.sp,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LibraryListContent(
+  title: String,
+  episodes: List<EpisodeRecord>,
+  selectedEpisodeId: String?,
+  isLoading: Boolean,
+  onSelectEpisode: (EpisodeRecord) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Text(
+      text = title,
+      fontSize = 16.sp,
+      fontWeight = FontWeight.Bold,
+      color = TextPrimary,
+      modifier = Modifier.padding(vertical = 8.dp),
+    )
+    if (isLoading && episodes.isEmpty()) {
+      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = AccentCyan)
+      }
+    } else {
+      LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 16.dp),
+      ) {
+        itemsIndexed(episodes) { _, ep ->
+          val isCurrent = ep.id == selectedEpisodeId
+          Surface(
+            onClick = { onSelectEpisode(ep) },
+            color = if (isCurrent) ObsidianCard else ObsidianSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, if (isCurrent) AccentIndigo else ObsidianBorder),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              AsyncImage(
+                model = ep.artworkUrl,
+                contentDescription = ep.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                  .size(52.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(ObsidianBg),
+              )
+              Spacer(Modifier.width(12.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = ep.title,
+                  fontSize = 14.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  color = TextPrimary,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = "${ep.podcastTitle} · ${ep.segments.size} segments",
+                  fontSize = 11.sp,
+                  color = TextSecondary,
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF090B10)
+@Composable
+private fun DepthcastsPlayerPreview() {
+  DepthcastsTheme {
+    DepthcastsRootScreen(
+      state = DepthcastsUiState(
+        currentUser = com.depthcasts.app.model.MobileUser(email = "listener@example.com"),
+        selectedEpisode = EpisodeRecord(
+          id = "preview-1",
+          title = "Episode 1: Designing Voice-First Podcast Apps",
+          podcastTitle = "Depthcasts Studio",
+          durationSec = 3600.0,
+          segments = listOf(
+            TranscriptSegment(0L, 12000L, "Host", "Welcome to the show. Today we explore interactive audio design."),
+            TranscriptSegment(12000L, 26000L, "Guest", "When listeners can pause and unpack an idea mid-episode, retention doubles."),
+          ),
+        ),
+        positionMs = 14000L,
+        durationMs = 3600000L,
+        playbackSpeed = 1.5f,
+      ),
+      onSignInClick = {},
+      onRefreshEpisodes = {},
+      onSelectEpisode = {},
+      onSelectTab = {},
+      onSelectLayoutMode = {},
+      onTogglePlayPause = {},
+      onSkipSeconds = {},
+      onSeekToMs = {},
+      onCycleSpeed = {},
+      onOpenUnpack = {},
+      onCloseUnpack = {},
+      onToggleAutoSpeak = {},
+      onSendUnpackPrompt = {},
+      onStartVoiceInput = {},
+    )
+  }
+}

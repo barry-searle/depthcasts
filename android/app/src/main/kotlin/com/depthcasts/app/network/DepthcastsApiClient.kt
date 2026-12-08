@@ -1,0 +1,144 @@
+package com.depthcasts.app.network
+
+import com.depthcasts.app.BuildConfig
+import com.depthcasts.app.model.EpisodeRecord
+import com.depthcasts.app.model.EpisodesResponse
+import com.depthcasts.app.model.MobileAuthRequest
+import com.depthcasts.app.model.MobileAuthResponse
+import com.depthcasts.app.model.TtsRequest
+import com.depthcasts.app.model.UnpackMessage
+import com.depthcasts.app.model.UnpackRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+class DepthcastsApiClient(
+  private val baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/'),
+) {
+  private val json = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+  }
+
+  private val client = OkHttpClient.Builder()
+    .connectTimeout(20, TimeUnit.SECONDS)
+    .readTimeout(120, TimeUnit.SECONDS)
+    .writeTimeout(30, TimeUnit.SECONDS)
+    .build()
+
+  @Volatile
+  var sessionToken: String? = null
+
+  private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+  private fun Request.Builder.withAuth(): Request.Builder {
+    sessionToken?.let { token ->
+      header("Authorization", "Bearer $token")
+    }
+    return this
+  }
+
+  suspend fun exchangeGoogleIdToken(idToken: String): MobileAuthResponse = withContext(Dispatchers.IO) {
+    val bodyStr = json.encodeToString(MobileAuthRequest.serializer(), MobileAuthRequest(idToken))
+    val req = Request.Builder()
+      .url("$baseUrl/api/admin/auth/mobile")
+      .post(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) {
+        throw IOException("Sign-in failed (${res.code}): $text")
+      }
+      val auth = json.decodeFromString(MobileAuthResponse.serializer(), text)
+      sessionToken = auth.token
+      auth
+    }
+  }
+
+  suspend fun fetchEpisodes(): List<EpisodeRecord> = withContext(Dispatchers.IO) {
+    val req = Request.Builder()
+      .url("$baseUrl/api/episodes")
+      .withAuth()
+      .get()
+      .build()
+
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) {
+        throw IOException("Failed to load episodes (${res.code}): $text")
+      }
+      json.decodeFromString(EpisodesResponse.serializer(), text).episodes
+    }
+  }
+
+  fun streamUnpack(
+    episodeId: String,
+    currentTimestampMs: Long,
+    userMessage: String,
+    history: List<UnpackMessage>,
+  ): Flow<String> = flow {
+    val payload = UnpackRequest(
+      episodeId = episodeId,
+      currentTimestampMs = currentTimestampMs,
+      userMessage = userMessage,
+      history = history,
+    )
+    val bodyStr = json.encodeToString(UnpackRequest.serializer(), payload)
+    val req = Request.Builder()
+      .url("$baseUrl/api/unpack")
+      .withAuth()
+      .post(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+
+    client.newCall(req).execute().use { res ->
+      if (!res.isSuccessful) {
+        val err = res.body?.string().orEmpty()
+        throw IOException("Unpack request failed (${res.code}): $err")
+      }
+      val source = res.body?.source() ?: return@use
+      while (!source.exhausted()) {
+        val line = source.readUtf8Line() ?: break
+        if (!line.startsWith("data:")) continue
+        val dataStr = line.removePrefix("data:").trim()
+        if (dataStr.isEmpty() || dataStr == "[DONE]") continue
+        runCatching {
+          val obj = json.parseToJsonElement(dataStr).jsonObject
+          val eventType = obj["event"]?.jsonPrimitive?.content
+          val delta = obj["delta"]?.jsonPrimitive?.content
+            ?: obj["text"]?.jsonPrimitive?.content
+          if ((eventType == "delta" || eventType == "chunk" || eventType == null) && !delta.isNullOrEmpty()) {
+            emit(delta)
+          }
+        }
+      }
+    }
+  }.flowOn(Dispatchers.IO)
+
+  suspend fun synthesizeSpeech(text: String): ByteArray = withContext(Dispatchers.IO) {
+    val bodyStr = json.encodeToString(TtsRequest.serializer(), TtsRequest(text))
+    val req = Request.Builder()
+      .url("$baseUrl/api/tts")
+      .withAuth()
+      .post(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+
+    client.newCall(req).execute().use { res ->
+      if (!res.isSuccessful) {
+        throw IOException("TTS failed (${res.code})")
+      }
+      res.body?.bytes() ?: ByteArray(0)
+    }
+  }
+}

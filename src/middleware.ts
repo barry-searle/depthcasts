@@ -125,7 +125,12 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const authHeader = request.headers.get("authorization");
+  const bearerToken =
+    authHeader && authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : undefined;
+  const token = bearerToken || request.cookies.get(SESSION_COOKIE)?.value;
   const session = await verifySessionTokenEdge(token);
 
   if (!session) {

@@ -1,0 +1,390 @@
+package com.depthcasts.app.ui
+
+import android.app.Application
+import android.content.ComponentName
+import android.media.MediaPlayer
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.depthcasts.app.model.AppTab
+import com.depthcasts.app.model.EpisodeRecord
+import com.depthcasts.app.model.MobileUser
+import com.depthcasts.app.model.PlayerLayoutMode
+import com.depthcasts.app.model.TranscriptSegment
+import com.depthcasts.app.model.UnpackMessage
+import com.depthcasts.app.network.DepthcastsApiClient
+import com.depthcasts.app.playback.PlaybackService
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+
+data class DepthcastsUiState(
+  val currentUser: MobileUser? = null,
+  val isAuthenticating: Boolean = false,
+  val authError: String? = null,
+  val isLoadingEpisodes: Boolean = false,
+  val episodes: List<EpisodeRecord> = emptyList(),
+  val selectedEpisode: EpisodeRecord? = null,
+  val activeTab: AppTab = AppTab.Player,
+  val layoutMode: PlayerLayoutMode = PlayerLayoutMode.Split,
+  val highlightsEnabled: Boolean = true,
+  val isPlaying: Boolean = false,
+  val positionMs: Long = 0L,
+  val durationMs: Long = 0L,
+  val playbackSpeed: Float = 1.0f,
+  val isUnpackOpen: Boolean = false,
+  val unpackTimestampMs: Long = 0L,
+  val unpackMessages: List<UnpackMessage> = emptyList(),
+  val isUnpackStreaming: Boolean = false,
+  val isSpeakingTts: Boolean = false,
+  val autoSpeakTts: Boolean = true,
+  val statusMessage: String? = null,
+)
+
+class DepthcastsViewModel(application: Application) : AndroidViewModel(application) {
+  private val api = DepthcastsApiClient()
+
+  private val _uiState = MutableStateFlow(DepthcastsUiState())
+  val uiState: StateFlow<DepthcastsUiState> = _uiState.asStateFlow()
+
+  private var controllerFuture: ListenableFuture<MediaController>? = null
+  private var mediaController: MediaController? = null
+  private var ttsPlayer: MediaPlayer? = null
+
+  private val speeds = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f)
+
+  init {
+    connectMediaController()
+    startPositionTicker()
+  }
+
+  private fun connectMediaController() {
+    val context = getApplication<Application>()
+    val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+    val future = MediaController.Builder(context, sessionToken).buildAsync()
+    controllerFuture = future
+    future.addListener(
+      {
+        runCatching {
+          val controller = future.get()
+          mediaController = controller
+          controller.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+              _uiState.update { it.copy(isPlaying = isPlaying) }
+            }
+          })
+        }
+      },
+      MoreExecutors.directExecutor(),
+    )
+  }
+
+  private fun startPositionTicker() {
+    viewModelScope.launch {
+      while (true) {
+        mediaController?.let { player ->
+          val pos = player.currentPosition.coerceAtLeast(0L)
+          val dur = player.duration.takeIf { it > 0 }
+            ?: ((_uiState.value.selectedEpisode?.durationSec ?: 0.0) * 1000.0).toLong()
+          _uiState.update {
+            if (it.positionMs != pos || it.durationMs != dur) {
+              it.copy(positionMs = pos, durationMs = dur)
+            } else {
+              it
+            }
+          }
+        }
+        delay(500)
+      }
+    }
+  }
+
+  fun signInWithGoogleIdToken(idToken: String) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isAuthenticating = true, authError = null) }
+      runCatching { api.exchangeGoogleIdToken(idToken) }
+        .onSuccess { auth ->
+          _uiState.update {
+            it.copy(
+              currentUser = auth.user,
+              isAuthenticating = false,
+              authError = null,
+            )
+          }
+          refreshEpisodes()
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isAuthenticating = false,
+              authError = err.message ?: "Google Sign-In failed.",
+            )
+          }
+        }
+    }
+  }
+
+  fun setAuthError(message: String) {
+    _uiState.update { it.copy(isAuthenticating = false, authError = message) }
+  }
+
+  fun signOut() {
+    api.sessionToken = null
+    mediaController?.pause()
+    stopTts()
+    _uiState.update {
+      DepthcastsUiState()
+    }
+  }
+
+  fun refreshEpisodes() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingEpisodes = true, statusMessage = null) }
+      runCatching { api.fetchEpisodes() }
+        .onSuccess { list ->
+          val current = _uiState.value.selectedEpisode
+          val nextSelected = current?.let { sel -> list.find { it.id == sel.id } }
+            ?: list.firstOrNull()
+          _uiState.update {
+            it.copy(
+              isLoadingEpisodes = false,
+              episodes = list,
+              selectedEpisode = nextSelected,
+            )
+          }
+          if (current == null && nextSelected != null) {
+            loadEpisodeAudio(nextSelected, autoPlay = false)
+          }
+        }
+        .onFailure { err ->
+          _uiState.update {
+            it.copy(
+              isLoadingEpisodes = false,
+              statusMessage = err.message ?: "Could not load episodes.",
+            )
+          }
+        }
+    }
+  }
+
+  fun selectEpisode(episode: EpisodeRecord, autoPlay: Boolean = true) {
+    _uiState.update {
+      it.copy(
+        selectedEpisode = episode,
+        activeTab = AppTab.Player,
+        unpackMessages = emptyList(),
+        positionMs = 0L,
+        durationMs = ((episode.durationSec ?: 0.0) * 1000.0).toLong(),
+      )
+    }
+    loadEpisodeAudio(episode, autoPlay = autoPlay)
+  }
+
+  private fun loadEpisodeAudio(episode: EpisodeRecord, autoPlay: Boolean) {
+    if (episode.audioUrl.isBlank()) return
+    val controller = mediaController ?: return
+    val metadata = MediaMetadata.Builder()
+      .setTitle(episode.title)
+      .setArtist(episode.podcastTitle)
+      .setAlbumTitle("Depthcasts")
+      .build()
+    val item = MediaItem.Builder()
+      .setMediaId(episode.id)
+      .setUri(episode.audioUrl)
+      .setMediaMetadata(metadata)
+      .build()
+    controller.setMediaItem(item)
+    controller.prepare()
+    controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
+    if (autoPlay) controller.play()
+  }
+
+  fun togglePlayPause() {
+    val controller = mediaController ?: return
+    if (controller.isPlaying) {
+      controller.pause()
+    } else {
+      if (controller.mediaItemCount == 0) {
+        _uiState.value.selectedEpisode?.let { loadEpisodeAudio(it, autoPlay = true) }
+      } else {
+        controller.play()
+      }
+    }
+  }
+
+  fun skipSeconds(deltaSec: Int) {
+    val controller = mediaController ?: return
+    val target = (controller.currentPosition + deltaSec * 1000L).coerceAtLeast(0L)
+    controller.seekTo(target)
+    _uiState.update { it.copy(positionMs = target) }
+  }
+
+  fun seekToMs(ms: Long) {
+    val target = ms.coerceAtLeast(0L)
+    mediaController?.seekTo(target)
+    _uiState.update { it.copy(positionMs = target) }
+  }
+
+  fun cyclePlaybackSpeed() {
+    val idx = speeds.indexOf(_uiState.value.playbackSpeed)
+    val next = speeds[(idx + 1) % speeds.size]
+    mediaController?.setPlaybackSpeed(next)
+    _uiState.update { it.copy(playbackSpeed = next) }
+  }
+
+  fun setTab(tab: AppTab) {
+    _uiState.update { it.copy(activeTab = tab) }
+  }
+
+  fun setLayoutMode(mode: PlayerLayoutMode) {
+    _uiState.update { it.copy(layoutMode = mode) }
+  }
+
+  fun toggleHighlights() {
+    _uiState.update { it.copy(highlightsEnabled = !it.highlightsEnabled) }
+  }
+
+  fun toggleAutoSpeak() {
+    val next = !_uiState.value.autoSpeakTts
+    if (!next) stopTts()
+    _uiState.update { it.copy(autoSpeakTts = next) }
+  }
+
+  fun openUnpack(atTimestampMs: Long? = null) {
+    mediaController?.pause()
+    val anchor = atTimestampMs ?: _uiState.value.positionMs
+    _uiState.update {
+      it.copy(
+        isUnpackOpen = true,
+        unpackTimestampMs = anchor,
+      )
+    }
+  }
+
+  fun closeUnpack(resumeWithRewind: Boolean = false) {
+    stopTts()
+    _uiState.update { it.copy(isUnpackOpen = false) }
+    if (resumeWithRewind) {
+      val rewindPos = (_uiState.value.unpackTimestampMs - 5_000L).coerceAtLeast(0L)
+      seekToMs(rewindPos)
+      mediaController?.play()
+    }
+  }
+
+  fun sendUnpackPrompt(prompt: String) {
+    val trimmed = prompt.trim()
+    val episode = _uiState.value.selectedEpisode ?: return
+    if (trimmed.isEmpty() || _uiState.value.isUnpackStreaming) return
+
+    stopTts()
+    val anchorMs = _uiState.value.unpackTimestampMs
+    val priorHistory = _uiState.value.unpackMessages
+    val userMsg = UnpackMessage(role = "user", content = trimmed, timestampMs = anchorMs)
+    val assistantPlaceholder = UnpackMessage(role = "assistant", content = "", timestampMs = anchorMs)
+
+    _uiState.update {
+      it.copy(
+        unpackMessages = priorHistory + userMsg + assistantPlaceholder,
+        isUnpackStreaming = true,
+      )
+    }
+
+    viewModelScope.launch {
+      val buffer = StringBuilder()
+      runCatching {
+        api.streamUnpack(
+          episodeId = episode.id,
+          currentTimestampMs = anchorMs,
+          userMessage = trimmed,
+          history = priorHistory,
+        ).collect { delta ->
+          buffer.append(delta)
+          val updatedText = buffer.toString()
+          _uiState.update { state ->
+            val msgs = state.unpackMessages.toMutableList()
+            if (msgs.isNotEmpty()) {
+              msgs[msgs.lastIndex] = msgs.last().copy(content = updatedText)
+            }
+            state.copy(unpackMessages = msgs)
+          }
+        }
+      }.onFailure { err ->
+        val errMsg = err.message ?: "Unpack request failed."
+        _uiState.update { state ->
+          val msgs = state.unpackMessages.toMutableList()
+          if (msgs.isNotEmpty()) {
+            msgs[msgs.lastIndex] = msgs.last().copy(content = "Error: $errMsg")
+          }
+          state.copy(unpackMessages = msgs)
+        }
+      }
+
+      _uiState.update { it.copy(isUnpackStreaming = false) }
+
+      val finalReply = buffer.toString().trim()
+      if (finalReply.isNotEmpty() && _uiState.value.autoSpeakTts) {
+        speakWithChirpTts(finalReply)
+      }
+    }
+  }
+
+  private fun speakWithChirpTts(text: String) {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSpeakingTts = true) }
+      runCatching {
+        val bytes = api.synthesizeSpeech(text)
+        if (bytes.isEmpty()) return@runCatching
+        val tmpFile = File.createTempFile("depthcasts_tts_", ".mp3", getApplication<Application>().cacheDir)
+        tmpFile.writeBytes(bytes)
+        stopTts()
+        val mp = MediaPlayer().apply {
+          setDataSource(tmpFile.absolutePath)
+          setOnCompletionListener {
+            _uiState.update { s -> s.copy(isSpeakingTts = false) }
+            tmpFile.delete()
+          }
+          setOnErrorListener { _, _, _ ->
+            _uiState.update { s -> s.copy(isSpeakingTts = false) }
+            tmpFile.delete()
+            true
+          }
+          prepare()
+          start()
+        }
+        ttsPlayer = mp
+      }.onFailure {
+        _uiState.update { it.copy(isSpeakingTts = false) }
+      }
+    }
+  }
+
+  fun stopTts() {
+    runCatching {
+      ttsPlayer?.stop()
+      ttsPlayer?.release()
+    }
+    ttsPlayer = null
+    _uiState.update { it.copy(isSpeakingTts = false) }
+  }
+
+  fun activeSegmentFor(episode: EpisodeRecord?, timeMs: Long): TranscriptSegment? {
+    val segs = episode?.segments ?: return null
+    return segs.lastOrNull { it.startMs <= timeMs } ?: segs.firstOrNull()
+  }
+
+  override fun onCleared() {
+    stopTts()
+    controllerFuture?.let { MediaController.releaseFuture(it) }
+    super.onCleared()
+  }
+}
