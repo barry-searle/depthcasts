@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import textToSpeech from "@google-cloud/text-to-speech";
-import { ELEVENLABS_DEFAULT_VOICE_ID } from "@/lib/voice-settings";
+import {
+  ELEVENLABS_DEFAULT_VOICE_ID,
+  stripMarkdownForSpeech,
+} from "@/lib/voice-settings";
 import { getVoiceSetupConfig } from "@/lib/admin-store";
 
 const PROJECT_ID =
@@ -76,12 +79,14 @@ export async function POST(request: NextRequest) {
       speakingRate?: number;
     };
 
-    const text = body.text?.trim();
-    if (!text) {
+    const rawText = body.text?.trim();
+    if (!rawText) {
       return NextResponse.json({ error: "`text` is required." }, { status: 400 });
     }
 
-    const safeText = text.slice(0, 4500);
+    // Always strip markdown and positional timestamp metadata before speaking
+    const cleanedText = stripMarkdownForSpeech(rawText);
+    const safeText = (cleanedText || rawText).slice(0, 4500);
     const adminConfig = await getVoiceSetupConfig();
 
     const speakingRate =

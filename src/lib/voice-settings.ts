@@ -165,9 +165,27 @@ export function stripMarkdownForSpeech(raw: string): string {
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/\*([^*]+)\*/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
-    .replace(/\[\d{1,2}:\d{2}(?::\d{2})?\]/g, "")
+    // Strip bracketed or parenthesized positional metadata e.g. [0:49], [1:02:15], [14:32-15:10], (at 14:32)
+    .replace(/\[[^\]]*\d{1,2}:\d{2}(?::\d{2})?[^\]]*\]/g, "")
+    .replace(/\([^)]*\d{1,2}:\d{2}(?::\d{2})?[^)]*\)/g, "")
+    // Strip inline timestamp phrases e.g. "at 14:32", "around 1:02:15", "from 12:10 to 13:45"
+    .replace(
+      /\b(?:at|around|near|by|from|since|until|before|after)\s+(?:roughly\s+|about\s+|approximately\s+)?~?@?\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:to|–|—|-|and)\s*~?@?\d{1,2}:\d{2}(?::\d{2})?)?\b/gi,
+      ""
+    )
+    // Strip any remaining standalone timestamps e.g. "@42:18", "14:32", "1:04:12", "14:32-15:00"
+    .replace(/(?:~|@)?\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:–|—|-)\s*\d{1,2}:\d{2}(?::\d{2})?)?\b/g, "")
+    .replace(/^\s*#{1,6}\s+/gm, "")
     .replace(/^\s*[-•]\s+/gm, "")
     .replace(/^\s*\d+\.\s+/gm, "")
+    // Clean up orphaned punctuation and extra whitespace left after timestamp removal
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/,\s*,+/g, ",")
+    .replace(/\(\s*\)/g, "")
+    .replace(/\[\s*\]/g, "")
     .replace(/\s+/g, " ")
+    .replace(/([.!?]\s*),\s*/g, "$1")
+    .replace(/([:;])\s*,\s*/g, "$1 ")
+    .replace(/^[,;:\s]+/, "")
     .trim();
 }
