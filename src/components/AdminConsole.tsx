@@ -121,6 +121,10 @@ export function AdminConsole({
 
   // Voice setup tab state
   const [voiceConfig, setVoiceConfig] = useState<VoiceSetupConfig | null>(null);
+  const [elevenLabsConfigured, setElevenLabsConfigured] = useState(false);
+  const [elevenLabsVoices, setElevenLabsVoices] = useState<
+    Array<{ voiceId: string; name: string; category?: string }>
+  >([]);
   const [loadingVoice, setLoadingVoice] = useState(false);
   const [savingVoice, setSavingVoice] = useState(false);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
@@ -260,6 +264,8 @@ export function AdminConsole({
       if (res.ok) {
         const data = await res.json();
         setVoiceConfig(data.config || null);
+        setElevenLabsConfigured(Boolean(data.elevenLabsConfigured));
+        setElevenLabsVoices(Array.isArray(data.elevenLabsVoices) ? data.elevenLabsVoices : []);
       }
     } finally {
       setLoadingVoice(false);
@@ -471,12 +477,18 @@ export function AdminConsole({
     stopVoicePreview();
     setLoadingPreviewVoiceId(voiceId);
     try {
+      const isEleven = voiceId.startsWith("elevenlabs:");
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: "This is a live preview of your Google Cloud Chirp 3 HD sparring voice on Depthcasts.",
+          text: isEleven
+            ? "This is a live preview of your ElevenLabs voice paired with Gemini insights on Depthcasts."
+            : "This is a live preview of your Google Cloud Chirp 3 HD sparring voice on Depthcasts.",
           voiceName: voiceId,
+          ...(isEleven && voiceConfig?.elevenLabsModelId
+            ? { modelId: voiceConfig.elevenLabsModelId }
+            : {}),
           speakingRate: voiceConfig?.defaultSpeakingRate ?? 1.05,
         }),
       });
@@ -1902,6 +1914,9 @@ export function AdminConsole({
                       }
                       className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-sm text-white focus:border-indigo-400 focus:outline-none"
                     >
+                      <option value="elevenlabs" className="bg-[#0d1017]">
+                        ElevenLabs (Flash v2.5 · Gemini Brain)
+                      </option>
                       <option value="google_cloud_tts" className="bg-[#0d1017]">
                         Google Cloud TTS (Chirp 3: HD)
                       </option>
@@ -1951,6 +1966,133 @@ export function AdminConsole({
                     />
                   </div>
                 </div>
+
+                {/* ElevenLabs Voice Selection Panel */}
+                {voiceConfig.provider === "elevenlabs" && (
+                  <div className="rounded-2xl border border-indigo-400/30 bg-indigo-500/10 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-indigo-200 uppercase">
+                          ElevenLabs Voice Selection (Global for Web &amp; Android)
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-300">
+                          Gemini handles all full-transcript insights; ElevenLabs synthesizes the
+                          spoken voice.
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          elevenLabsConfigured
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-rose-500/20 text-rose-300"
+                        }`}
+                      >
+                        {elevenLabsConfigured ? "API Key Configured" : "ELEVENLABS_API_KEY Missing"}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 grid gap-4 sm:grid-cols-3">
+                      {elevenLabsVoices.length > 0 && (
+                        <div>
+                          <label className="mb-1 block text-xs text-slate-300">
+                            Account Voices ({elevenLabsVoices.length})
+                          </label>
+                          <select
+                            value={voiceConfig.elevenLabsVoiceId || ""}
+                            onChange={(e) =>
+                              setVoiceConfig({
+                                ...voiceConfig,
+                                elevenLabsVoiceId: e.target.value,
+                              })
+                            }
+                            className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-sm text-white focus:border-indigo-400 focus:outline-none"
+                          >
+                            {!elevenLabsVoices.some(
+                              (v) => v.voiceId === voiceConfig.elevenLabsVoiceId
+                            ) &&
+                              voiceConfig.elevenLabsVoiceId && (
+                                <option value={voiceConfig.elevenLabsVoiceId} className="bg-[#0d1017]">
+                                  Custom ({voiceConfig.elevenLabsVoiceId})
+                                </option>
+                              )}
+                            {elevenLabsVoices.map((v) => (
+                              <option key={v.voiceId} value={v.voiceId} className="bg-[#0d1017]">
+                                {v.name} {v.category ? `(${v.category})` : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="mb-1 block text-xs text-slate-300">
+                          ElevenLabs Voice ID
+                        </label>
+                        <input
+                          type="text"
+                          value={voiceConfig.elevenLabsVoiceId || ""}
+                          onChange={(e) =>
+                            setVoiceConfig({
+                              ...voiceConfig,
+                              elevenLabsVoiceId: e.target.value,
+                            })
+                          }
+                          placeholder="mpPrE1ME25aX3XKAfjCD"
+                          className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2 font-mono text-xs text-white focus:border-indigo-400 focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="mb-1 block text-xs text-slate-300">
+                          ElevenLabs Model
+                        </label>
+                        <select
+                          value={voiceConfig.elevenLabsModelId || "eleven_flash_v2_5"}
+                          onChange={(e) =>
+                            setVoiceConfig({
+                              ...voiceConfig,
+                              elevenLabsModelId: e.target.value,
+                            })
+                          }
+                          className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-sm text-white focus:border-indigo-400 focus:outline-none"
+                        >
+                          <option value="eleven_flash_v2_5" className="bg-[#0d1017]">
+                            eleven_flash_v2_5 (Fastest ~75ms)
+                          </option>
+                          <option value="eleven_turbo_v2_5" className="bg-[#0d1017]">
+                            eleven_turbo_v2_5 (Balanced)
+                          </option>
+                          <option value="eleven_multilingual_v2" className="bg-[#0d1017]">
+                            eleven_multilingual_v2 (Highest Expressiveness)
+                          </option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handlePreviewCloudVoice(
+                            `elevenlabs:${voiceConfig.elevenLabsVoiceId || "mpPrE1ME25aX3XKAfjCD"}`
+                          )
+                        }
+                        className="inline-flex items-center gap-2 rounded-xl border border-indigo-400/40 bg-indigo-500/20 px-3.5 py-2 text-xs font-semibold text-indigo-100 transition hover:bg-indigo-500/35"
+                      >
+                        {loadingPreviewVoiceId ===
+                        `elevenlabs:${voiceConfig.elevenLabsVoiceId || "mpPrE1ME25aX3XKAfjCD"}` ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : previewingVoiceId ===
+                          `elevenlabs:${voiceConfig.elevenLabsVoiceId || "mpPrE1ME25aX3XKAfjCD"}` ? (
+                          <Square className="h-3.5 w-3.5 fill-current" />
+                        ) : (
+                          <Volume2 className="h-3.5 w-3.5" />
+                        )}
+                        Preview ElevenLabs Voice
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div>
                   <div className="mb-2.5 flex items-center justify-between">

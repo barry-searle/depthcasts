@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import textToSpeech from "@google-cloud/text-to-speech";
 import { ELEVENLABS_DEFAULT_VOICE_ID } from "@/lib/voice-settings";
+import { getVoiceSetupConfig } from "@/lib/admin-store";
 
 const PROJECT_ID =
   process.env.GCP_PROJECT_ID?.trim() ||
@@ -22,12 +23,12 @@ function getTtsClient() {
 async function synthesizeElevenLabs(
   text: string,
   voiceId: string,
+  modelId: string,
   speakingRate: number,
   apiKey: string
 ): Promise<Response> {
   // ElevenLabs speed range is 0.7 to 1.2
   const speed = Math.min(1.2, Math.max(0.7, speakingRate));
-  const modelId = process.env.ELEVENLABS_MODEL_ID?.trim() || "eleven_flash_v2_5";
 
   const res = await fetch(
     `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
@@ -71,6 +72,7 @@ export async function POST(request: NextRequest) {
     const body = (await request.json()) as {
       text?: string;
       voiceName?: string;
+      modelId?: string;
       speakingRate?: number;
     };
 
@@ -80,34 +82,49 @@ export async function POST(request: NextRequest) {
     }
 
     const safeText = text.slice(0, 4500);
+    const adminConfig = await getVoiceSetupConfig();
+
     const speakingRate =
       typeof body.speakingRate === "number"
         ? Math.min(1.8, Math.max(0.6, body.speakingRate))
-        : 1.0;
+        : adminConfig.defaultSpeakingRate || 1.05;
 
     const elevenLabsKey = process.env.ELEVENLABS_API_KEY?.trim();
-    const defaultElevenLabsVoice =
-      process.env.ELEVENLABS_VOICE_ID?.trim() || ELEVENLABS_DEFAULT_VOICE_ID;
+    const configuredElevenLabsVoice =
+      adminConfig.elevenLabsVoiceId?.trim() ||
+      process.env.ELEVENLABS_VOICE_ID?.trim() ||
+      ELEVENLABS_DEFAULT_VOICE_ID;
+    const configuredElevenLabsModel =
+      body.modelId?.trim() ||
+      adminConfig.elevenLabsModelId?.trim() ||
+      process.env.ELEVENLABS_MODEL_ID?.trim() ||
+      "eleven_flash_v2_5";
 
     const requestedVoice = body.voiceName?.trim();
     const wantsElevenLabs = requestedVoice
       ? requestedVoice.startsWith("elevenlabs:")
-      : Boolean(elevenLabsKey);
+      : adminConfig.provider === "elevenlabs";
 
-    if (wantsElevenLabs) {
-      if (elevenLabsKey) {
-        const voiceId = requestedVoice
-          ? requestedVoice.replace(/^elevenlabs:/, "").trim() || defaultElevenLabsVoice
-          : defaultElevenLabsVoice;
-        return await synthesizeElevenLabs(safeText, voiceId, speakingRate, elevenLabsKey);
-      }
-      // If ElevenLabs was requested explicitly without an API key, fall back gracefully to Chirp 3 HD
+    if (wantsElevenLabs && elevenLabsKey) {
+      const voiceId = requestedVoice
+        ? requestedVoice.replace(/^elevenlabs:/, "").trim() || configuredElevenLabsVoice
+        : configuredElevenLabsVoice;
+      return await synthesizeElevenLabs(
+        safeText,
+        voiceId,
+        configuredElevenLabsModel,
+        speakingRate,
+        elevenLabsKey
+      );
     }
 
     const voiceName =
       requestedVoice && !requestedVoice.startsWith("elevenlabs:")
         ? requestedVoice
-        : "en-US-Chirp3-HD-Kore";
+        : adminConfig.defaultVoiceId && !adminConfig.defaultVoiceId.startsWith("elevenlabs:")
+          ? adminConfig.defaultVoiceId
+          : "en-US-Chirp3-HD-Kore";
+
     // Derive languageCode from voiceName prefix (e.g. "en-US-Chirp3-HD-Kore" -> "en-US")
     const langMatch = voiceName.match(/^([a-z]{2}-[A-Z]{2})-/);
     const languageCode = langMatch ? langMatch[1] : "en-US";

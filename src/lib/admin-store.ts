@@ -43,19 +43,23 @@ export interface WhisperPoolConfig {
 }
 
 export interface VoiceSetupConfig {
-  provider: "google_cloud_tts" | "browser";
+  provider: "elevenlabs" | "google_cloud_tts" | "browser";
   defaultVoiceId: string;
   defaultSpeakingRate: number;
   enabledVoiceIds: string[];
+  elevenLabsVoiceId?: string;
+  elevenLabsModelId?: string;
   updatedAt: string;
   updatedBy?: string;
 }
 
 export const DEFAULT_VOICE_SETUP_CONFIG: VoiceSetupConfig = {
-  provider: "google_cloud_tts",
+  provider: "elevenlabs",
   defaultVoiceId: "en-US-Chirp3-HD-Kore",
   defaultSpeakingRate: 1.05,
   enabledVoiceIds: CLOUD_TTS_VOICES.map((v) => v.id),
+  elevenLabsVoiceId: process.env.ELEVENLABS_VOICE_ID?.trim() || "mpPrE1ME25aX3XKAfjCD",
+  elevenLabsModelId: process.env.ELEVENLABS_MODEL_ID?.trim() || "eleven_flash_v2_5",
   updatedAt: new Date().toISOString(),
 };
 
