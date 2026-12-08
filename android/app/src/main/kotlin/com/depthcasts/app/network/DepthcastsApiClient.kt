@@ -141,4 +141,37 @@ class DepthcastsApiClient(
       res.body?.bytes() ?: ByteArray(0)
     }
   }
+
+  /**
+   * Triggers background transcription for the highest-priority untranscribed
+   * episode in the Next Up queue and emits progress updates (0..100).
+   */
+  fun streamTranscribeEpisode(episodeId: String): Flow<Int> = flow {
+    val bodyStr = """{"episodeId":"$episodeId"}"""
+    val req = Request.Builder()
+      .url("$baseUrl/api/episodes/transcribe")
+      .withAuth()
+      .post(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+
+    client.newCall(req).execute().use { res ->
+      if (!res.isSuccessful) {
+        throw IOException("Transcribe failed (${res.code})")
+      }
+      val source = res.body?.source() ?: return@use
+      while (!source.exhausted()) {
+        val line = source.readUtf8Line() ?: break
+        if (!line.startsWith("data:")) continue
+        val dataStr = line.removePrefix("data:").trim()
+        if (dataStr.isEmpty()) continue
+        runCatching {
+          val obj = json.parseToJsonElement(dataStr).jsonObject
+          val event = obj["event"]?.jsonPrimitive?.content
+          val pct = obj["progressPct"]?.jsonPrimitive?.content?.toIntOrNull()
+          if (pct != null) emit(pct.coerceIn(0, 100))
+          if (event == "done") emit(100)
+        }
+      }
+    }
+  }.flowOn(Dispatchers.IO)
 }

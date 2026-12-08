@@ -180,3 +180,28 @@ gcloud beta run deploy intellicast-whisper \
   --no-allow-unauthenticated \
   --set-env-vars="WHISPER_MODEL_SIZE=base.en,WHISPER_DEVICE=cuda,WHISPER_COMPUTE_TYPE=float16,WHISPER_CPU_THREADS=10,WHISPER_CPU_COUNT=10,WHISPER_MEMORY_GI=40,WHISPER_GPU_TYPE=nvidia-rtx-pro-6000,WHISPER_GPU_COUNT=0.5,CLOUD_RUN_REGION=us-central1"
 ```
+
+### Cloud Run Web App & Admin Console Deployment (`us-central1`)
+- **Service URL:** `https://depthcasts-105501986583.us-central1.run.app` (Admin Console at `/admin`).
+- **Auth & RBAC:** Protected end-to-end by Google OAuth 2.0 + Edge Middleware (`src/middleware.ts`) + Firestore `users` allowlist (`barry.searle@gmail.com` as `admin`, `gabriela.searle@gmail.com` as `user`). Users can access the listener app and APIs, and are blocked (`403` / redirect) from `/admin` and `/api/admin/*`.
+- **Persistence:** `episodeStore` (`src/lib/store.ts`) automatically hydrates episodes and transcripts from Firestore `episodes` + GCS on Cloud Run cold start.
+
+---
+
+## 8. Native Android Client (`android/`, Jetpack Compose + Media3)
+
+Because both initial listeners are on **Google Pixel**, Depthcasts includes a native **Kotlin + Jetpack Compose** client (`com.depthcasts.app`, `minSdk 29`, `targetSdk 37`) inside `android/` that talks directly to the Cloud Run backend (`https://depthcasts-105501986583.us-central1.run.app`).
+
+### Why Native Android
+- **Background Playback & Car Integration:** AndroidX **Media3 (`ExoPlayer` + `MediaSessionService`)** handles lock-screen controls, Pixel Buds / Bluetooth media buttons, speech audio focus (`USAGE_MEDIA` / `CONTENT_TYPE_SPEECH`), audio becoming noisy pause, and Android Auto readiness.
+- **Seamless Voice "Unpack" Loop:** Native speech recognition (`RecognizerIntent`) captures spoken questions, streams SSE replies from `POST /api/unpack`, plays Google Cloud **Chirp 3: HD** audio via `POST /api/tts`, and automatically rewinds 5 seconds on resume.
+- **Thin Client Architecture:** All transcription, Firestore metadata, GCS transcripts, Gemini context caching, and RBAC live on Cloud Run, keeping the Android client lightweight and always in sync with the web PWA.
+
+### Android Tech Stack & Modules
+| Component | Implementation |
+|---|---|
+| **UI & Theme** | Jetpack Compose + Material 3 (`Obsidian` dark theme matching the Pixel 11 Pro XL spec), `PlayerScreen.kt` (`Split \| Art \| Text` modes, synced transcript, `Unpack` CTA), `UnpackBottomSheet.kt` |
+| **Audio Engine** | AndroidX Media3 `1.6.1` (`media3-exoplayer`, `media3-session`, `media3-ui`) via `PlaybackService.kt` |
+| **Authentication** | **Android Credential Manager** (`GetGoogleIdOption`) → exchanges Google ID token at `POST /api/admin/auth/mobile` for a 7-day HMAC-signed Bearer token (`Authorization: Bearer <token>`) verified against Firestore `users` RBAC |
+| **Networking & Media** | OkHttp `4.12.0` (REST + SSE streaming), `kotlinx.serialization`, Coil `2.7.0` artwork loading |
+| **Build & Tooling** | Gradle 9.1 / AGP 9.0.1 / Kotlin 2.3.20; open `/android` in Android Studio or build with `./gradlew assembleDebug` |

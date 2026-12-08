@@ -620,6 +620,49 @@ export function DepthcastsApp({
     setQueue([]);
   }, []);
 
+  const handleReorderQueue = useCallback((fromIndex: number, toIndex: number) => {
+    setQueue((prev) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const handleEpisodeEnded = useCallback(() => {
+    setIsPlaying(false);
+    if (queue.length === 0) return;
+
+    const currentIdx = queue.findIndex((q) => q.episodeId === activeEpisode.id);
+    const nextItem =
+      currentIdx >= 0
+        ? queue[currentIdx + 1]
+        : queue[0];
+    if (!nextItem) return;
+
+    const nextEp = episodesRef.current.find((e) => e.id === nextItem.episodeId);
+    if (!nextEp) return;
+
+    setActiveEpisode(nextEp);
+    setCurrentTimeMs(0);
+    setTimeout(() => {
+      const audio = audioRef.current;
+      if (audio) {
+        audio.currentTime = 0;
+        audio.play().catch(() => {});
+      }
+    }, 150);
+  }, [activeEpisode.id, queue]);
+
   const handleDeleteFromLibrary = useCallback(
     async (episodeId: string) => {
       handleRemoveFromQueue(episodeId);
@@ -1009,7 +1052,7 @@ export function DepthcastsApp({
         }}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
-        onEnded={() => setIsPlaying(false)}
+        onEnded={handleEpisodeEnded}
       />
 
       {/* Top Sticky Header */}
@@ -1102,6 +1145,7 @@ export function DepthcastsApp({
             queue={queue}
             onAddToQueue={handleAddToQueue}
             onRemoveFromQueue={handleRemoveFromQueue}
+            onReorderQueue={handleReorderQueue}
             onDeleteFromLibrary={handleDeleteFromLibrary}
             onClearQueue={handleClearQueue}
             onRetryQueueItem={handleRetryQueueItem}

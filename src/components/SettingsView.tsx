@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Volume2,
   Square,
@@ -11,6 +12,7 @@ import {
   Loader2,
   Sparkles,
   AlertCircle,
+  Smartphone,
 } from "lucide-react";
 import {
   CLOUD_TTS_VOICES,
@@ -292,6 +294,28 @@ export function SettingsView({
               </div>
             );
           })}
+        </div>
+      </section>
+
+      {/* Native Android Mockup Showcase Link */}
+      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-sky-300">
+              <Smartphone className="h-4 w-4" />
+              <span>Native Android App Mockup (Pixel 11 Pro XL)</span>
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              Preview all 7 Jetpack Compose + Media3 screens in gallery or interactive phone mode.
+            </p>
+          </div>
+          <Link
+            href="/android-preview"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-indigo-400"
+          >
+            <Smartphone className="h-3.5 w-3.5" />
+            Open Mockup
+          </Link>
         </div>
       </section>
     </div>

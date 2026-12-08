@@ -34,6 +34,9 @@ data class DepthcastsUiState(
   val authError: String? = null,
   val isLoadingEpisodes: Boolean = false,
   val episodes: List<EpisodeRecord> = emptyList(),
+  val nextUpQueue: List<EpisodeRecord> = emptyList(),
+  val transcribingEpisodeId: String? = null,
+  val transcribeProgressPct: Int = 0,
   val selectedEpisode: EpisodeRecord? = null,
   val activeTab: AppTab = AppTab.Player,
   val layoutMode: PlayerLayoutMode = PlayerLayoutMode.Split,
@@ -81,6 +84,12 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
           controller.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
               _uiState.update { it.copy(isPlaying = isPlaying) }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+              if (playbackState == Player.STATE_ENDED) {
+                playNextInQueue()
+              }
             }
           })
         }
@@ -155,16 +164,25 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
           val current = _uiState.value.selectedEpisode
           val nextSelected = current?.let { sel -> list.find { it.id == sel.id } }
             ?: list.firstOrNull()
+          // Preserve existing Next Up custom order and append any newly discovered episodes
+          val existingQueue = _uiState.value.nextUpQueue
+          val byId = list.associateBy { it.id }
+          val preserved = existingQueue.mapNotNull { byId[it.id] }
+          val preservedIds = preserved.map { it.id }.toSet()
+          val mergedQueue = preserved + list.filter { it.id !in preservedIds }
+
           _uiState.update {
             it.copy(
               isLoadingEpisodes = false,
               episodes = list,
+              nextUpQueue = mergedQueue,
               selectedEpisode = nextSelected,
             )
           }
           if (current == null && nextSelected != null) {
             loadEpisodeAudio(nextSelected, autoPlay = false)
           }
+          processNextPendingTranscription()
         }
         .onFailure { err ->
           _uiState.update {
@@ -244,6 +262,55 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   fun setTab(tab: AppTab) {
     _uiState.update { it.copy(activeTab = tab) }
+  }
+
+  /**
+   * Reorders the Next Up queue. Both automatic playback progression and
+   * background transcription priority follow this exact order.
+   */
+  fun reorderNextUp(fromIndex: Int, toIndex: Int) {
+    _uiState.update { state ->
+      val list = state.nextUpQueue.toMutableList()
+      if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) {
+        return@update state
+      }
+      val moved = list.removeAt(fromIndex)
+      list.add(toIndex, moved)
+      state.copy(nextUpQueue = list)
+    }
+    processNextPendingTranscription()
+  }
+
+  private fun playNextInQueue() {
+    val state = _uiState.value
+    val queue = state.nextUpQueue
+    if (queue.isEmpty()) return
+    val currentIdx = queue.indexOfFirst { it.id == state.selectedEpisode?.id }
+    val nextEp = if (currentIdx >= 0) queue.getOrNull(currentIdx + 1) else queue.firstOrNull()
+    if (nextEp != null) {
+      selectEpisode(nextEp, autoPlay = true)
+    }
+  }
+
+  private fun processNextPendingTranscription() {
+    val state = _uiState.value
+    if (state.transcribingEpisodeId != null) return
+    val nextPending = state.nextUpQueue.firstOrNull {
+      it.segments.isEmpty() && it.audioUrl.isNotBlank()
+    } ?: return
+
+    _uiState.update {
+      it.copy(transcribingEpisodeId = nextPending.id, transcribeProgressPct = 5)
+    }
+    viewModelScope.launch {
+      runCatching {
+        api.streamTranscribeEpisode(nextPending.id).collect { pct ->
+          _uiState.update { it.copy(transcribeProgressPct = pct) }
+        }
+      }
+      _uiState.update { it.copy(transcribingEpisodeId = null, transcribeProgressPct = 0) }
+      refreshEpisodes()
+    }
   }
 
   fun setLayoutMode(mode: PlayerLayoutMode) {

@@ -3,6 +3,7 @@ package com.depthcasts.app.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,14 +22,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Search
@@ -38,6 +40,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -48,17 +51,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.depthcasts.app.model.AppTab
 import com.depthcasts.app.model.EpisodeRecord
@@ -84,6 +96,7 @@ fun DepthcastsRootScreen(
   onSignInClick: () -> Unit,
   onRefreshEpisodes: () -> Unit,
   onSelectEpisode: (EpisodeRecord) -> Unit,
+  onReorderNextUp: (Int, Int) -> Unit,
   onSelectTab: (AppTab) -> Unit,
   onSelectLayoutMode: (PlayerLayoutMode) -> Unit,
   onTogglePlayPause: () -> Unit,
@@ -116,7 +129,7 @@ fun DepthcastsRootScreen(
         AppTab.entries.forEach { tab ->
           val icon = when (tab) {
             AppTab.Player -> Icons.Rounded.Headphones
-            AppTab.NextUp -> Icons.Rounded.QueueMusic
+            AppTab.NextUp -> Icons.AutoMirrored.Rounded.QueueMusic
             AppTab.Search -> Icons.Rounded.Search
             AppTab.Following -> Icons.Rounded.Subscriptions
           }
@@ -160,12 +173,14 @@ fun DepthcastsRootScreen(
           modifier = Modifier.weight(1f),
         )
 
-        AppTab.NextUp -> LibraryListContent(
-          title = "Library & Next Up",
-          episodes = state.episodes,
+        AppTab.NextUp -> ReorderableNextUpList(
+          episodes = state.nextUpQueue.ifEmpty { state.episodes },
           selectedEpisodeId = state.selectedEpisode?.id,
+          transcribingEpisodeId = state.transcribingEpisodeId,
+          transcribeProgressPct = state.transcribeProgressPct,
           isLoading = state.isLoadingEpisodes,
           onSelectEpisode = onSelectEpisode,
+          onReorder = onReorderNextUp,
           modifier = Modifier.weight(1f),
         )
 
@@ -679,6 +694,176 @@ private fun TransportControlsBar(
 }
 
 @Composable
+private fun ReorderableNextUpList(
+  episodes: List<EpisodeRecord>,
+  selectedEpisodeId: String?,
+  transcribingEpisodeId: String?,
+  transcribeProgressPct: Int,
+  isLoading: Boolean,
+  onSelectEpisode: (EpisodeRecord) -> Unit,
+  onReorder: (Int, Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var draggingIndex by remember { mutableStateOf<Int?>(null) }
+  var dragOffsetY by remember { mutableFloatStateOf(0f) }
+  val itemHeightPx = with(LocalDensity.current) { 86.dp.toPx() }
+
+  Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Text(
+      text = "Next Up Queue",
+      fontSize = 16.sp,
+      fontWeight = FontWeight.Bold,
+      color = TextPrimary,
+      modifier = Modifier.padding(top = 8.dp),
+    )
+    Text(
+      text = "Drag handles to reorder · Plays & transcribes in this order",
+      fontSize = 11.sp,
+      color = TextSecondary,
+      modifier = Modifier.padding(bottom = 10.dp),
+    )
+
+    if (isLoading && episodes.isEmpty()) {
+      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = AccentCyan)
+      }
+    } else {
+      LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 16.dp),
+      ) {
+        itemsIndexed(episodes, key = { _, ep -> ep.id }) { idx, ep ->
+          val isCurrent = ep.id == selectedEpisodeId
+          val isDragging = draggingIndex == idx
+          val isTranscribing = ep.id == transcribingEpisodeId
+
+          Surface(
+            onClick = { onSelectEpisode(ep) },
+            color = if (isDragging) ObsidianCard else if (isCurrent) ObsidianCard else ObsidianSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+              1.dp,
+              when {
+                isDragging -> AccentCyan
+                isCurrent -> AccentIndigo
+                else -> ObsidianBorder
+              },
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .zIndex(if (isDragging) 10f else 0f)
+              .graphicsLayer {
+                translationY = if (isDragging) dragOffsetY else 0f
+                scaleX = if (isDragging) 1.02f else 1f
+                scaleY = if (isDragging) 1.02f else 1f
+                shadowElevation = if (isDragging) 20f else 0f
+              },
+          ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                // Touch drag handle + position index
+                Column(
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  modifier = Modifier
+                    .padding(end = 8.dp)
+                    .pointerInput(ep.id, episodes.size) {
+                      detectDragGestures(
+                        onDragStart = {
+                          draggingIndex = idx
+                          dragOffsetY = 0f
+                        },
+                        onDragEnd = {
+                          draggingIndex = null
+                          dragOffsetY = 0f
+                        },
+                        onDragCancel = {
+                          draggingIndex = null
+                          dragOffsetY = 0f
+                        },
+                        onDrag = { change, dragAmount ->
+                          change.consume()
+                          val currentIdx = draggingIndex ?: return@detectDragGestures
+                          dragOffsetY += dragAmount.y
+                          val steps = (dragOffsetY / itemHeightPx).toInt()
+                          if (steps != 0) {
+                            val targetIdx = (currentIdx + steps).coerceIn(0, episodes.lastIndex)
+                            if (targetIdx != currentIdx) {
+                              onReorder(currentIdx, targetIdx)
+                              draggingIndex = targetIdx
+                              dragOffsetY -= (targetIdx - currentIdx) * itemHeightPx
+                            }
+                          }
+                        },
+                      )
+                    },
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = "Drag to reorder",
+                    tint = if (isDragging) AccentCyan else TextSecondary,
+                    modifier = Modifier.size(22.dp),
+                  )
+                  Text(
+                    text = "#${idx + 1}",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextMuted,
+                  )
+                }
+
+                AsyncImage(
+                  model = ep.artworkUrl,
+                  contentDescription = ep.title,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianBg),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = ep.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = when {
+                      isTranscribing -> "${ep.podcastTitle} · Transcribing ($transcribeProgressPct%)"
+                      ep.segments.isNotEmpty() -> "${ep.podcastTitle} · Ready (${ep.segments.size} segments)"
+                      else -> "${ep.podcastTitle} · Queued #${idx + 1}"
+                    },
+                    fontSize = 11.sp,
+                    color = if (isTranscribing) AccentCyan else TextSecondary,
+                    maxLines = 1,
+                  )
+                }
+              }
+
+              if (isTranscribing) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                  progress = { (transcribeProgressPct / 100f).coerceIn(0.05f, 1f) },
+                  color = AccentCyan,
+                  trackColor = ObsidianBg,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun LibraryListContent(
   title: String,
   episodes: List<EpisodeRecord>,
@@ -775,6 +960,7 @@ private fun DepthcastsPlayerPreview() {
       onSignInClick = {},
       onRefreshEpisodes = {},
       onSelectEpisode = {},
+      onReorderNextUp = { _, _ -> },
       onSelectTab = {},
       onSelectLayoutMode = {},
       onTogglePlayPause = {},

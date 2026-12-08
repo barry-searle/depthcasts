@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
           onSignInClick = { launchGoogleSignIn() },
           onRefreshEpisodes = { viewModel.refreshEpisodes() },
           onSelectEpisode = { viewModel.selectEpisode(it) },
+          onReorderNextUp = { from, to -> viewModel.reorderNextUp(from, to) },
           onSelectTab = { viewModel.setTab(it) },
           onSelectLayoutMode = { viewModel.setLayoutMode(it) },
           onTogglePlayPause = { viewModel.togglePlayPause() },

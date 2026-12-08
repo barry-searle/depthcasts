@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useRef, useState } from "react";
 import {
   ListMusic,
   Play,
@@ -13,6 +13,9 @@ import {
   Plus,
   Cloud,
   RefreshCw,
+  GripVertical,
+  ChevronUp,
+  ChevronDown,
 } from "lucide-react";
 import { EpisodeRecord } from "@/lib/types";
 import { formatDurationSec } from "@/lib/time";
@@ -31,6 +34,7 @@ interface NextUpViewProps {
   queue: QueueItem[];
   onAddToQueue: (episode: EpisodeRecord) => void;
   onRemoveFromQueue: (episodeId: string) => void;
+  onReorderQueue: (fromIndex: number, toIndex: number) => void;
   onDeleteFromLibrary?: (episodeId: string) => void;
   onClearQueue?: () => void;
   onRetryQueueItem: (episodeId: string) => void;
@@ -43,6 +47,7 @@ export function NextUpView({
   queue,
   onAddToQueue,
   onRemoveFromQueue,
+  onReorderQueue,
   onDeleteFromLibrary,
   onClearQueue,
   onRetryQueueItem,
@@ -52,6 +57,67 @@ export function NextUpView({
   const queuedIds = new Set(queue.map((q) => q.episodeId));
   const availableToAdd = episodes.filter((e) => !queuedIds.has(e.id));
 
+  // Unified pointer-event drag state (works on both desktop mouse & mobile touch)
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [overIndex, setOverIndex] = useState<number | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState<number>(0);
+  const dragStartYRef = useRef<number>(0);
+  const itemRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+
+  const handleDragStart = (index: number, e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartYRef.current = e.clientY;
+    setDragIndex(index);
+    setOverIndex(index);
+    setDragOffsetY(0);
+  };
+
+  const handleDragMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (dragIndex === null) return;
+    e.preventDefault();
+    setDragOffsetY(e.clientY - dragStartYRef.current);
+
+    // Determine which row midpoint the pointer is currently over
+    let target = dragIndex;
+    for (let i = 0; i < queue.length; i++) {
+      const el = itemRefs.current.get(i);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      const midY = rect.top + rect.height / 2;
+      if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+        target = i;
+        break;
+      }
+      if (i === 0 && e.clientY < midY) {
+        target = 0;
+        break;
+      }
+      if (i === queue.length - 1 && e.clientY > midY) {
+        target = queue.length - 1;
+        break;
+      }
+    }
+    if (target !== overIndex) {
+      setOverIndex(target);
+    }
+  };
+
+  const handleDragEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (dragIndex === null) return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore if already released
+    }
+    if (overIndex !== null && overIndex !== dragIndex) {
+      onReorderQueue(dragIndex, overIndex);
+    }
+    setDragIndex(null);
+    setOverIndex(null);
+    setDragOffsetY(0);
+  };
+
   return (
     <div className="space-y-6 pb-40">
       {/* Queue Header & Active Queue */}
@@ -59,7 +125,7 @@ export function NextUpView({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-indigo-300">
             <ListMusic className="h-4 w-4" />
-            <span>Next Up Queue (Proactive Transcription)</span>
+            <span>Next Up Queue (Playback &amp; Transcription Order)</span>
           </div>
           <div className="flex items-center gap-2">
             <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] text-slate-300">
@@ -78,9 +144,8 @@ export function NextUpView({
           </div>
         </div>
         <p className="mt-1 text-xs text-slate-400">
-          Episodes added to Next Up are checked against Firestore + GCS first and proactively
-          transcribed in the background. Sentiment Analysis is unlocked the moment transcription
-          finishes.
+          Drag the handle on any episode to reorder. Episodes play automatically in this exact
+          order and are transcribed top-to-bottom from this queue.
         </p>
 
         {queue.length === 0 ? (
@@ -94,17 +159,56 @@ export function NextUpView({
           </div>
         ) : (
           <div className="mt-4 space-y-2.5">
-            {queue.map((item) => {
+            {queue.map((item, idx) => {
               const ep = episodes.find((e) => e.id === item.episodeId);
               if (!ep) return null;
               const isReady = item.status === "ready" || ep.segments.length > 0;
+              const isDragging = dragIndex === idx;
+              const isDropTarget = dragIndex !== null && overIndex === idx && dragIndex !== idx;
 
               return (
                 <div
                   key={item.episodeId}
-                  className="rounded-xl border border-white/10 bg-black/35 p-3.5"
+                  ref={(el) => {
+                    if (el) itemRefs.current.set(idx, el);
+                    else itemRefs.current.delete(idx);
+                  }}
+                  style={
+                    isDragging
+                      ? {
+                          transform: `translateY(${dragOffsetY}px) scale(1.015)`,
+                          zIndex: 30,
+                        }
+                      : undefined
+                  }
+                  className={`relative rounded-xl border p-3.5 transition-colors ${
+                    isDragging
+                      ? "border-indigo-400 bg-[#151c2e] shadow-2xl shadow-indigo-500/25"
+                      : isDropTarget
+                        ? "border-sky-400/80 bg-indigo-500/10 ring-1 ring-sky-400/50"
+                        : "border-white/10 bg-black/35"
+                  }`}
                 >
-                  <div className="flex items-start gap-3.5">
+                  <div className="flex items-start gap-2.5 sm:gap-3.5">
+                    {/* Drag Handle + Position Badge (Desktop & Mobile Touch) */}
+                    <div className="flex shrink-0 flex-col items-center gap-1 pt-0.5">
+                      <button
+                        type="button"
+                        onPointerDown={(e) => handleDragStart(idx, e)}
+                        onPointerMove={handleDragMove}
+                        onPointerUp={handleDragEnd}
+                        onPointerCancel={handleDragEnd}
+                        aria-label={`Drag to reorder ${ep.title}`}
+                        title="Drag to reorder"
+                        className="flex h-9 w-7 cursor-grab touch-none items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-400 transition hover:border-indigo-400/40 hover:bg-indigo-500/15 hover:text-indigo-200 active:cursor-grabbing"
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </button>
+                      <span className="font-mono text-[10px] font-semibold text-slate-500">
+                        #{idx + 1}
+                      </span>
+                    </div>
+
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={ep.artworkUrl || "/icons/icon-192.png"}
@@ -137,7 +241,7 @@ export function NextUpView({
                         ) : (
                           <span className="inline-flex items-center gap-1 text-slate-400">
                             <Clock className="h-3.5 w-3.5" />
-                            Waiting in queue...
+                            Queued (#{idx + 1} in transcription order)
                           </span>
                         )}
 
@@ -159,7 +263,29 @@ export function NextUpView({
                       )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                      {/* Quick Up/Down nudge controls */}
+                      <div className="hidden flex-col gap-0.5 sm:flex">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => onReorderQueue(idx, idx - 1)}
+                          aria-label={`Move ${ep.title} up`}
+                          className="rounded border border-white/10 bg-white/5 p-0.5 text-slate-400 transition hover:bg-white/10 hover:text-white disabled:opacity-25"
+                        >
+                          <ChevronUp className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === queue.length - 1}
+                          onClick={() => onReorderQueue(idx, idx + 1)}
+                          aria-label={`Move ${ep.title} down`}
+                          className="rounded border border-white/10 bg-white/5 p-0.5 text-slate-400 transition hover:bg-white/10 hover:text-white disabled:opacity-25"
+                        >
+                          <ChevronDown className="h-3 w-3" />
+                        </button>
+                      </div>
+
                       {item.status === "error" && (
                         <button
                           type="button"
@@ -184,7 +310,7 @@ export function NextUpView({
                         <button
                           type="button"
                           onClick={() => onOpenSentimentForEpisode(ep)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25"
+                          className="hidden items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 sm:inline-flex"
                         >
                           <Activity className="h-3.5 w-3.5" />
                           Sentiment
@@ -195,10 +321,10 @@ export function NextUpView({
                         type="button"
                         onClick={() => onRemoveFromQueue(item.episodeId)}
                         aria-label={`Remove ${ep.title} from Next Up`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        Remove
+                        <span className="hidden sm:inline">Remove</span>
                       </button>
                     </div>
                   </div>
