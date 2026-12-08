@@ -1,8 +1,9 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { EpisodeRecord } from "./types";
+import { EpisodeRecord, TranscriptSegment } from "./types";
 import { SAMPLE_EPISODES } from "./sample-episodes";
+import { listFirestoreEpisodes, readGcsTranscript } from "./admin-store";
 
 export interface EpisodeRepository {
   getById(id: string): Promise<EpisodeRecord | null>;
@@ -55,6 +56,83 @@ const DELETED_FILE = path.join(process.cwd(), ".intellicast-deleted.json");
 class LocalJsonEpisodeRepository implements EpisodeRepository {
   private cache: Map<string, EpisodeRecord> | null = null;
   private deletedIds: Set<string> | null = null;
+  private cloudHydrated = false;
+  private cloudHydrationPromise: Promise<void> | null = null;
+
+  private async hydrateFromCloudIfNeeded(): Promise<void> {
+    if (this.cloudHydrated) return;
+    if (this.cloudHydrationPromise) return this.cloudHydrationPromise;
+
+    this.cloudHydrationPromise = (async () => {
+      try {
+        const map = this.load();
+        const deleted = this.loadDeletedIds();
+        const cloudEpisodes = await listFirestoreEpisodes();
+        if (cloudEpisodes.length === 0) return;
+
+        // If we have real cloud episodes, remove default sample episodes on serverless cold start
+        if (process.env.K_SERVICE) {
+          for (const sample of SAMPLE_EPISODES) {
+            map.delete(sample.id);
+          }
+        }
+
+        await Promise.allSettled(
+          cloudEpisodes.map(async (meta) => {
+            const epId = meta.episodeId || computeEpisodeId(meta.guid, meta.audioUrl);
+            if (deleted.has(epId)) return;
+            const existing = this.findInMap(map, {
+              id: epId,
+              guid: meta.guid,
+              podcastTitle: meta.podcastTitle,
+              title: meta.title,
+            });
+            if (existing && existing.segments.length > 0) return;
+
+            let segments: TranscriptSegment[] = [];
+            try {
+              if (meta.gcsObjectPath) {
+                const parsed = (await readGcsTranscript(meta.gcsObjectPath)) as {
+                  segments?: TranscriptSegment[];
+                };
+                if (Array.isArray(parsed?.segments)) {
+                  segments = parsed.segments;
+                }
+              }
+            } catch {
+              // ignore individual GCS read failures
+            }
+
+            if (segments.length > 0) {
+              this.mergeIntoMap(map, {
+                id: epId,
+                guid: meta.guid || meta.audioUrl,
+                title: meta.title,
+                podcastTitle: meta.podcastTitle,
+                description: meta.description,
+                pubDate: meta.pubDate,
+                durationSec: meta.durationSec,
+                artworkUrl: meta.artworkUrl,
+                audioUrl: meta.audioUrl,
+                transcriptStatus: "ready",
+                transcriptSource: meta.transcriptSource || "firestore_gcs",
+                titleHash: meta.titleHash,
+                gcsTranscriptUri: meta.gcsUri,
+                segments,
+                ingestedAt: meta.updatedAt || new Date().toISOString(),
+              });
+            }
+          })
+        );
+      } catch (err) {
+        console.warn("[episodeStore] Cloud hydration skipped:", err);
+      } finally {
+        this.cloudHydrated = true;
+      }
+    })();
+
+    return this.cloudHydrationPromise;
+  }
 
   private loadDeletedIds(): Set<string> {
     if (this.deletedIds) return this.deletedIds;
@@ -176,6 +254,7 @@ class LocalJsonEpisodeRepository implements EpisodeRepository {
   }
 
   async getById(id: string): Promise<EpisodeRecord | null> {
+    await this.hydrateFromCloudIfNeeded();
     const map = this.load();
     return map.get(id) ?? null;
   }
@@ -186,11 +265,13 @@ class LocalJsonEpisodeRepository implements EpisodeRepository {
     podcastTitle?: string;
     title?: string;
   }): Promise<EpisodeRecord | null> {
+    await this.hydrateFromCloudIfNeeded();
     const map = this.load();
     return this.findInMap(map, candidate);
   }
 
   async listAll(): Promise<EpisodeRecord[]> {
+    await this.hydrateFromCloudIfNeeded();
     const map = this.load();
     return Array.from(map.values());
   }

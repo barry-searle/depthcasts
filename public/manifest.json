@@ -1,8 +1,10 @@
 {
+  "id": "/",
   "name": "Depthcasts — AI Podcast Player",
   "short_name": "Depthcasts",
-  "description": "Lightweight AI podcast player with Pause & Argue transcript sparring.",
+  "description": "Lightweight AI podcast player — pause and Unpack any moment with full episode transcript context.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#090b10",
   "theme_color": "#090b10",
@@ -12,13 +14,25 @@
       "src": "/icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

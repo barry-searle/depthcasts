@@ -21,7 +21,7 @@ flowchart LR
 
     API --> FS["Cloud Firestore\n(Metadata, Jobs, Logs,\nUsers, Following, Config)"]
     API --> GCS["Cloud Storage (Private)\ngs://intellicast-transcripts-516918\n(Transcripts & Checkpoints)"]
-    API --> Gemini["Gemini API\n(gemini-3.5-flash-lite)\nArgue, Sentiment, Highlights"]
+    API --> Gemini["Gemini API\n(gemini-3.5-flash-lite)\nUnpack, Sentiment, Highlights"]
     API --> TTS["Google Cloud TTS\n(Chirp 3: HD Voices)"]
 
     API -->|"mode: local"| LocalW["Local Whisper (MLX)\n127.0.0.1:8080\nApple M5 Max Metal GPU"]
@@ -44,9 +44,12 @@ flowchart LR
 
 ## 3. Application Surfaces & Core Flows
 
+### Proposed Mobile UI (Google Pixel 11 Pro XL)
+![Depthcasts on Google Pixel 11 Pro XL — Split-Mode Player & Unpack Drawer](docs/images/depthcasts-pixel11proxl-mockup.jpg)
+
 ### Listener App
 - **Player (`/`)**: HTML5 `<audio>` player, ±15s skip, `1.0×–2.5×` speed, artwork + 3 layout modes (`Split`, `Artwork`, `Transcript`), Top 10 **Up Next** quick-play rail, auto-scrolling synced transcript on seek/skip, and **Highlights** toggle (green/red sentiment + blue insightful moments).
-- **Pause & Argue Drawer (`POST /api/argue`, `POST /api/tts`)**: Pauses audio, captures `currentTimestampMs`, sends the **90-second local window** plus the **full transcript** to Gemini (static prefix first for prompt caching), streams the reply, speaks it in the chosen Chirp 3: HD voice, and rewinds 5s on resume.
+- **Unpack Drawer (`POST /api/unpack`, `POST /api/tts`)**: Pauses audio, captures `currentTimestampMs`, sends the **90-second local window** plus the **full transcript** to Gemini (static prefix first for prompt caching), streams the reply, speaks it in the chosen Chirp 3: HD voice, and rewinds 5s on resume.
 - **Search (`/search`, `GET /api/search`)**: Searches local transcripts and the iTunes Search API with one-click `+ Follow` and `+ Next Up`.
 - **Following (`/following`, `/api/following`, `/api/following/check`)**: Persists followed RSS feeds in Firestore `followed_podcasts`, polls every 5 minutes, and automatically queues new episodes into **Next Up**.
 - **Next Up (`/next-up`, `/api/episodes/transcribe`)**: Proactive background transcription queue with exponential-backoff retries, manual Retry, Remove (with `AbortController`), Clear All, and Delete from Library (persistent tombstones in `.intellicast-deleted.json`).

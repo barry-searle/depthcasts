@@ -1,12 +1,12 @@
 import crypto from "crypto";
 import { NextRequest } from "next/server";
 import { OAuth2Client } from "google-auth-library";
-import { AdminUser, getUserByEmail, normalizeEmail } from "./admin-store";
+import { AdminUser, UserLevel, getUserByEmail, normalizeEmail } from "./admin-store";
 
 export const ADMIN_SESSION_COOKIE = "intellicast_admin_session";
 const SESSION_TTL_SEC = 60 * 60 * 24 * 7; // 7 days
 
-function getSessionSecret(): string {
+export function getSessionSecret(): string {
   return (
     process.env.ADMIN_SESSION_SECRET?.trim() ||
     crypto
@@ -16,16 +16,22 @@ function getSessionSecret(): string {
   );
 }
 
-interface SessionPayload {
+export interface SessionPayload {
   email: string;
   name?: string;
+  level?: UserLevel;
   exp: number;
 }
 
-export function createSignedSessionToken(email: string, name?: string): string {
+export function createSignedSessionToken(
+  email: string,
+  name?: string,
+  level: UserLevel = "user"
+): string {
   const payload: SessionPayload = {
     email: normalizeEmail(email),
     ...(name ? { name } : {}),
+    level,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -50,7 +56,9 @@ export function parseSignedSessionToken(token?: string): SessionPayload | null {
     if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
       return null;
     }
-    const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf-8")) as SessionPayload;
+    const payload = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf-8")
+    ) as SessionPayload;
     if (!payload.email || !payload.exp || payload.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
@@ -65,6 +73,18 @@ export function isGoogleOAuthConfigured(): boolean {
     process.env.GOOGLE_OAUTH_CLIENT_ID?.trim() &&
       process.env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()
   );
+}
+
+/**
+ * Resolves the external public origin accurately behind Cloud Run's reverse proxy.
+ */
+export function getRequestOrigin(request: NextRequest): string {
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || request.headers.get("host") || request.nextUrl.host;
+  const isLocal = host.startsWith("localhost") || host.startsWith("127.0.0.1");
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const proto = forwardedProto || (isLocal ? "http" : "https");
+  return `${proto}://${host}`;
 }
 
 export function getGoogleOAuthRedirectUri(origin: string): string {
@@ -137,14 +157,24 @@ export async function exchangeGoogleAuthCode(
 
 /**
  * Verifies the incoming request has a valid signed session cookie AND that the
- * user is authorized with `level === "admin"` in the Firestore `users` table.
+ * user exists in the Firestore `users` table (either "admin" or "user").
  */
-export async function requireAdmin(request: NextRequest): Promise<AdminUser | null> {
+export async function requireUser(request: NextRequest): Promise<AdminUser | null> {
   const cookieVal = request.cookies.get(ADMIN_SESSION_COOKIE)?.value;
   const session = parseSignedSessionToken(cookieVal);
   if (!session) return null;
 
   const user = await getUserByEmail(session.email);
+  if (!user) return null;
+  return user;
+}
+
+/**
+ * Verifies the incoming request has a valid signed session cookie AND that the
+ * user is authorized with `level === "admin"` in the Firestore `users` table.
+ */
+export async function requireAdmin(request: NextRequest): Promise<AdminUser | null> {
+  const user = await requireUser(request);
   if (!user || user.level !== "admin") {
     return null;
   }

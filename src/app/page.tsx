@@ -1,5 +1,5 @@
 import { episodeStore } from "@/lib/store";
-import { IntellicastApp } from "@/components/IntellicastApp";
+import { DepthcastsApp } from "@/components/DepthcastsApp";
 
 export const dynamic = "force-dynamic";
 
@@ -7,5 +7,5 @@ export default async function HomePage() {
   const episodes = await episodeStore.listAll();
   const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
 
-  return <IntellicastApp initialEpisodes={episodes} hasGeminiKey={hasGeminiKey} />;
+  return <DepthcastsApp initialEpisodes={episodes} hasGeminiKey={hasGeminiKey} />;
 }

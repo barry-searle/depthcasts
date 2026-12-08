@@ -1,0 +1,16 @@
+.git
+.gitignore
+.next
+.env
+.env.local
+.env*.local
+node_modules
+services
+docs
+.firebridge
+.intellicast-store.json
+.intellicast-deleted.json
+*.log
+README.md
+DESIGN.md
+prompt.md

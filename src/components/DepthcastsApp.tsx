@@ -28,7 +28,7 @@ import { NextUpView, QueueItem } from "./NextUpView";
 import { SettingsView } from "./SettingsView";
 import { TranscriptView } from "./TranscriptView";
 import { AudioPlayerBar } from "./AudioPlayerBar";
-import { PauseAndArgueDrawer } from "./PauseAndArgueDrawer";
+import { PauseAndUnpackDrawer } from "./PauseAndUnpackDrawer";
 import {
   DEFAULT_VOICE_SETTINGS,
   VoiceSettings,
@@ -46,7 +46,7 @@ export type AppTab =
 
 type PlayerLayout = "split" | "artwork" | "transcript";
 
-interface IntellicastAppProps {
+interface DepthcastsAppProps {
   initialEpisodes: EpisodeRecord[];
   hasGeminiKey: boolean;
   initialTab?: AppTab;
@@ -60,11 +60,11 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-export function IntellicastApp({
+export function DepthcastsApp({
   initialEpisodes,
   hasGeminiKey,
   initialTab = "player",
-}: IntellicastAppProps) {
+}: DepthcastsAppProps) {
   const defaultEpisode =
     initialEpisodes.find((e) => e.segments.length > 0) || initialEpisodes[0];
   const [episodes, setEpisodes] = useState<EpisodeRecord[]>(initialEpisodes);
@@ -1475,8 +1475,8 @@ export function IntellicastApp({
         onPauseAndArgue={() => handlePauseAndArgue()}
       />
 
-      {/* Pause & Argue AI Drawer (with conversational TTS voice) */}
-      <PauseAndArgueDrawer
+      {/* Unpack AI Drawer (with conversational TTS voice) */}
+      <PauseAndUnpackDrawer
         isOpen={isArgueOpen}
         episode={activeEpisode}
         capturedTimestampMs={capturedTimestampMs}

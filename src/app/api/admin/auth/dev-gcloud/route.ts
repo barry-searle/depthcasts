@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const token = createSignedSessionToken(user.email, user.name);
+    const token = createSignedSessionToken(user.email, user.name, user.level);
     const res = NextResponse.json({ user });
     res.cookies.set(ADMIN_SESSION_COOKIE, token, {
       httpOnly: true,

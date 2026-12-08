@@ -111,7 +111,7 @@ export function SettingsView({
       <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
         <div className="flex items-center gap-2 text-sm font-semibold text-indigo-300">
           <MessageSquare className="h-4 w-4" />
-          <span>Conversational Pause &amp; Argue</span>
+          <span>Conversational Unpack</span>
         </div>
         <p className="mt-1 text-xs text-slate-400">
           Powered by <strong>Google Cloud Text-to-Speech (Chirp 3: HD)</strong> neural voices for

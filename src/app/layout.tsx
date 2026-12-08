@@ -5,7 +5,7 @@ import { PwaRegister } from "@/components/PwaRegister";
 export const metadata: Metadata = {
   title: "Depthcasts — AI Podcast Player",
   description:
-    "Listen to any podcast and immediately Pause & Argue with an AI sparring partner grounded in the full episode transcript.",
+    "Listen to any podcast and immediately pause to Unpack any moment with an AI sparring partner grounded in the full episode transcript.",
   manifest: "/manifest.json",
   icons: {
     icon: [

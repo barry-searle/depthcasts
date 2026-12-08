@@ -7,7 +7,6 @@ import {
   MicOff,
   Send,
   RotateCcw,
-  Swords,
   Sparkles,
   Loader2,
   Volume2,
@@ -20,7 +19,7 @@ import {
   stripMarkdownForSpeech,
 } from "@/lib/voice-settings";
 
-interface PauseAndArgueDrawerProps {
+interface PauseAndUnpackDrawerProps {
   isOpen: boolean;
   episode: EpisodeRecord;
   capturedTimestampMs: number;
@@ -120,7 +119,7 @@ function renderSimpleMarkdown(text: string): React.ReactNode {
   });
 }
 
-export function PauseAndArgueDrawer({
+export function PauseAndUnpackDrawer({
   isOpen,
   episode,
   capturedTimestampMs,
@@ -129,7 +128,7 @@ export function PauseAndArgueDrawer({
   voiceSettings,
   onClose,
   onResumeWithRewind,
-}: PauseAndArgueDrawerProps) {
+}: PauseAndUnpackDrawerProps) {
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -266,7 +265,7 @@ export function PauseAndArgueDrawer({
     let finalAssistantText = "";
 
     try {
-      const res = await fetch("/api/argue", {
+      const res = await fetch("/api/unpack", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -446,11 +445,11 @@ export function PauseAndArgueDrawer({
         <div className="flex items-center justify-between border-b border-white/10 px-4 py-3.5 sm:px-5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/15 text-amber-300">
-              <Swords className="h-5 w-5" />
+              <Sparkles className="h-5 w-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-white">Pause &amp; Argue</h2>
+                <h2 className="text-sm font-bold text-white">Unpack</h2>
                 <span className="rounded-md bg-indigo-500/20 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-300">
                   @{formatTimeMs(capturedTimestampMs)}
                 </span>
@@ -497,7 +496,7 @@ export function PauseAndArgueDrawer({
                 stopSpeech();
                 onClose();
               }}
-              aria-label="Close Pause & Argue drawer"
+              aria-label="Close Unpack drawer"
               className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-white/10 hover:text-white"
             >
               <X className="h-5 w-5" />

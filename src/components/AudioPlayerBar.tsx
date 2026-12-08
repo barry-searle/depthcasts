@@ -6,7 +6,7 @@ import {
   Pause,
   RotateCcw,
   RotateCw,
-  Swords,
+  Sparkles,
   Gauge,
 } from "lucide-react";
 import { EpisodeRecord } from "@/lib/types";
@@ -122,15 +122,15 @@ export function AudioPlayerBar({
             </button>
           </div>
 
-          {/* Prominent Pause & Argue CTA */}
+          {/* Prominent Unpack CTA */}
           <div className="flex flex-1 justify-end">
             <button
               type="button"
               onClick={onPauseAndArgue}
               className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/25 transition hover:brightness-110 active:scale-[0.98] sm:px-5 sm:text-sm"
             >
-              <Swords className="h-4 w-4 shrink-0" />
-              <span>Pause &amp; Argue</span>
+              <Sparkles className="h-4 w-4 shrink-0" />
+              <span>Unpack</span>
             </button>
           </div>
         </div>
