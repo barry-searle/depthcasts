@@ -62,3 +62,8 @@ Build a lightweight, mobile-first Progressive Web App (PWA) for listening to pod
 
 ## Changelist 1.5
 - Add a "Following Page" allow me to follow a podcast and automatically transcribe new episodes as they become available, and add them to my "Next Up" page. 
+
+## Changelist 1.6
+- When I try to queue a new episode from a mobile device I just get network errors. It tries 3 times for 15s and fails.
+- When I move from one device to another, by queue seems to get lost. The queue should remain in place. The position in the current episode should also be the same, or close.
+- on the mobile app (web app) sentiment, feeds and voices should be under advanced.

@@ -24,11 +24,13 @@ import com.depthcasts.app.playback.PlaybackService
 import com.depthcasts.app.voice.HandsFreeInvoker
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -82,6 +84,8 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   private var controllerFuture: ListenableFuture<MediaController>? = null
   private var mediaController: MediaController? = null
   private var ttsPlayer: MediaPlayer? = null
+  private var ttsJob: Job? = null
+  private var ttsGeneration: Long = 0L
   private var cloudProgressByEpisode: MutableMap<String, EpisodePlaybackProgress> = mutableMapOf()
   private var lastCloudSyncAtMs: Long = 0L
 
@@ -558,36 +562,58 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   private fun speakWithChirpTts(text: String) {
-    viewModelScope.launch {
+    stopTts()
+    val myGen = ttsGeneration
+    ttsJob = viewModelScope.launch {
       _uiState.update { it.copy(isSpeakingTts = true) }
       runCatching {
         val bytes = api.synthesizeSpeech(text)
-        if (bytes.isEmpty()) return@runCatching
+        if (!isActive || myGen != ttsGeneration || bytes.isEmpty()) return@runCatching
         val tmpFile = File.createTempFile("depthcasts_tts_", ".mp3", getApplication<Application>().cacheDir)
         tmpFile.writeBytes(bytes)
-        stopTts()
+        if (!isActive || myGen != ttsGeneration) {
+          tmpFile.delete()
+          return@runCatching
+        }
         val mp = MediaPlayer().apply {
           setDataSource(tmpFile.absolutePath)
           setOnCompletionListener {
-            _uiState.update { s -> s.copy(isSpeakingTts = false) }
+            if (myGen == ttsGeneration) {
+              _uiState.update { s -> s.copy(isSpeakingTts = false) }
+            }
             tmpFile.delete()
           }
           setOnErrorListener { _, _, _ ->
-            _uiState.update { s -> s.copy(isSpeakingTts = false) }
+            if (myGen == ttsGeneration) {
+              _uiState.update { s -> s.copy(isSpeakingTts = false) }
+            }
             tmpFile.delete()
             true
           }
           prepare()
           start()
         }
+        if (!isActive || myGen != ttsGeneration) {
+          runCatching {
+            mp.stop()
+            mp.release()
+          }
+          tmpFile.delete()
+          return@runCatching
+        }
         ttsPlayer = mp
       }.onFailure {
-        _uiState.update { it.copy(isSpeakingTts = false) }
+        if (myGen == ttsGeneration) {
+          _uiState.update { it.copy(isSpeakingTts = false) }
+        }
       }
     }
   }
 
   fun stopTts() {
+    ttsGeneration += 1L
+    ttsJob?.cancel()
+    ttsJob = null
     runCatching {
       ttsPlayer?.stop()
       ttsPlayer?.release()

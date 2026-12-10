@@ -15,6 +15,7 @@ import {
   Columns2,
   Cloud,
   BookmarkCheck,
+  ChevronDown,
 } from "lucide-react";
 import { ArgueMessage, EpisodeRecord, TranscriptSegment } from "@/lib/types";
 import type { SentimentMatch } from "@/app/api/sentiment/route";
@@ -102,6 +103,16 @@ export function DepthcastsApp({
         playbackRate?: number;
         lastEpisodeId?: string;
         nextUpOrder?: string[];
+        nextUpItems?: Array<{
+          id: string;
+          guid?: string;
+          title: string;
+          podcastTitle: string;
+          audioUrl: string;
+          artworkUrl?: string;
+          durationSec?: number;
+          pubDate?: string;
+        }>;
       },
       force = false
     ) => {
@@ -219,6 +230,27 @@ export function DepthcastsApp({
     return () => window.removeEventListener("beforeinstallprompt", handler);
   }, []);
 
+  const [advancedMenuOpen, setAdvancedMenuOpen] = useState(false);
+
+  const buildNextUpSyncPayload = useCallback((items: QueueItem[]) => {
+    const byId = new Map(episodesRef.current.map((e) => [e.id, e]));
+    const nextUpOrder = items.map((q) => q.episodeId);
+    const nextUpItems = items
+      .map((q) => byId.get(q.episodeId))
+      .filter((e): e is EpisodeRecord => Boolean(e))
+      .map((e) => ({
+        id: e.id,
+        guid: e.guid,
+        title: e.title,
+        podcastTitle: e.podcastTitle,
+        audioUrl: e.audioUrl,
+        artworkUrl: e.artworkUrl,
+        durationSec: e.durationSec,
+        pubDate: e.pubDate,
+      }));
+    return { nextUpOrder, nextUpItems };
+  }, []);
+
   // Hydrate per-user cross-device playback position & Next Up order from Firestore
   useEffect(() => {
     let cancelled = false;
@@ -230,6 +262,16 @@ export function DepthcastsApp({
           state?: {
             lastEpisodeId?: string;
             nextUpOrder?: string[];
+            nextUpItems?: Array<{
+              id: string;
+              guid?: string;
+              title: string;
+              podcastTitle: string;
+              audioUrl: string;
+              artworkUrl?: string;
+              durationSec?: number;
+              pubDate?: string;
+            }>;
             progressByEpisode?: Record<string, { positionMs: number; updatedAt?: string }>;
           };
         };
@@ -238,13 +280,37 @@ export function DepthcastsApp({
         const prog = data.state.progressByEpisode || {};
         cloudProgressRef.current = prog;
 
-        // Restore synced Next Up queue order
+        // Hydrate any queued episode stubs from Firestore so cross-device queues never lose items
+        const stubById = new Map((data.state.nextUpItems || []).map((s) => [s.id, s]));
+        const eps = episodesRef.current;
+        const byId = new Map(eps.map((e) => [e.id, e]));
+        const newlyAddedStubs: EpisodeRecord[] = [];
+
         if (Array.isArray(data.state.nextUpOrder) && data.state.nextUpOrder.length > 0) {
-          const eps = episodesRef.current;
-          const byId = new Map(eps.map((e) => [e.id, e]));
           const restoredQueue: QueueItem[] = [];
           for (const id of data.state.nextUpOrder) {
-            const ep = byId.get(id);
+            let ep = byId.get(id);
+            if (!ep) {
+              const stub = stubById.get(id);
+              if (stub && stub.audioUrl) {
+                const createdEp: EpisodeRecord = {
+                  id: stub.id,
+                  guid: stub.guid || stub.audioUrl,
+                  title: stub.title,
+                  podcastTitle: stub.podcastTitle,
+                  audioUrl: stub.audioUrl,
+                  artworkUrl: stub.artworkUrl,
+                  durationSec: stub.durationSec,
+                  pubDate: stub.pubDate,
+                  transcriptStatus: "whisper_required",
+                  segments: [],
+                  ingestedAt: new Date().toISOString(),
+                };
+                ep = createdEp;
+                byId.set(createdEp.id, createdEp);
+                newlyAddedStubs.push(createdEp);
+              }
+            }
             if (!ep) continue;
             const hasSegs = ep.segments.length > 0;
             restoredQueue.push({
@@ -252,6 +318,12 @@ export function DepthcastsApp({
               status: hasSegs ? "ready" : "queued",
               progressPct: hasSegs ? 100 : 0,
               statusMessage: hasSegs ? "Ready" : "Queued",
+            });
+          }
+          if (newlyAddedStubs.length > 0) {
+            setEpisodes((prev) => {
+              const existingIds = new Set(prev.map((e) => e.id));
+              return [...prev, ...newlyAddedStubs.filter((s) => !existingIds.has(s.id))];
             });
           }
           if (restoredQueue.length > 0) {
@@ -519,7 +591,20 @@ export function DepthcastsApp({
             const res = await fetch("/api/episodes/transcribe", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ episodeId: targetEpisode.id }),
+              body: JSON.stringify({
+                episodeId: targetEpisode.id,
+                episode: {
+                  id: targetEpisode.id,
+                  guid: targetEpisode.guid,
+                  title: targetEpisode.title,
+                  podcastTitle: targetEpisode.podcastTitle,
+                  description: targetEpisode.description,
+                  pubDate: targetEpisode.pubDate,
+                  durationSec: targetEpisode.durationSec,
+                  artworkUrl: targetEpisode.artworkUrl,
+                  audioUrl: targetEpisode.audioUrl,
+                },
+              }),
               signal: controller.signal,
             });
 
@@ -720,7 +805,7 @@ export function DepthcastsApp({
             }),
           }).catch(() => {});
         }
-        return [
+        const nextQueue: QueueItem[] = [
           ...prev,
           {
             episodeId: targetId,
@@ -729,9 +814,11 @@ export function DepthcastsApp({
             statusMessage: hasSegments ? "Ready" : "Queued",
           },
         ];
+        syncPlaybackToCloud(buildNextUpSyncPayload(nextQueue), true);
+        return nextQueue;
       });
     },
-    [isSameEpisodeClient, upsertEpisodeInState]
+    [buildNextUpSyncPayload, isSameEpisodeClient, syncPlaybackToCloud, upsertEpisodeInState]
   );
 
   const handleRemoveFromQueue = useCallback((episodeId: string) => {
@@ -743,8 +830,12 @@ export function DepthcastsApp({
     fetch(`/api/episodes/queue?episodeId=${encodeURIComponent(episodeId)}`, {
       method: "DELETE",
     }).catch(() => {});
-    setQueue((prev) => prev.filter((q) => q.episodeId !== episodeId));
-  }, []);
+    setQueue((prev) => {
+      const next = prev.filter((q) => q.episodeId !== episodeId);
+      syncPlaybackToCloud(buildNextUpSyncPayload(next), true);
+      return next;
+    });
+  }, [buildNextUpSyncPayload, syncPlaybackToCloud]);
 
   const handleClearQueue = useCallback(() => {
     if (activeTranscribeAbortRef.current) {
@@ -753,7 +844,8 @@ export function DepthcastsApp({
       isProcessingQueueRef.current = false;
     }
     setQueue([]);
-  }, []);
+    syncPlaybackToCloud({ nextUpOrder: [], nextUpItems: [] }, true);
+  }, [syncPlaybackToCloud]);
 
   const handleReorderQueue = useCallback((fromIndex: number, toIndex: number) => {
     setQueue((prev) => {
@@ -769,10 +861,10 @@ export function DepthcastsApp({
       const next = [...prev];
       const [moved] = next.splice(fromIndex, 1);
       next.splice(toIndex, 0, moved);
-      syncPlaybackToCloud({ nextUpOrder: next.map((q) => q.episodeId) }, true);
+      syncPlaybackToCloud(buildNextUpSyncPayload(next), true);
       return next;
     });
-  }, [syncPlaybackToCloud]);
+  }, [buildNextUpSyncPayload, syncPlaybackToCloud]);
 
   const handleEpisodeEnded = useCallback(() => {
     setIsPlaying(false);
@@ -1161,10 +1253,15 @@ export function DepthcastsApp({
       icon: <ListMusic className="h-3.5 w-3.5" />,
       badge: queue.length > 0 ? queue.length : undefined,
     },
-    { id: "sentiment", label: "Sentiment", shortLabel: "Sentiment", icon: <Activity className="h-3.5 w-3.5" /> },
-    { id: "library", label: "Feeds & Samples", shortLabel: "Feeds", icon: <Library className="h-3.5 w-3.5" /> },
-    { id: "settings", label: "Settings", shortLabel: "Voice", icon: <Settings className="h-3.5 w-3.5" /> },
   ];
+
+  const advancedNavItems: Array<{ id: AppTab; label: string; icon: React.ReactNode }> = [
+    { id: "sentiment", label: "Sentiment Analysis", icon: <Activity className="h-3.5 w-3.5" /> },
+    { id: "library", label: "Feeds & Samples", icon: <Library className="h-3.5 w-3.5" /> },
+    { id: "settings", label: "Voice & Settings", icon: <Settings className="h-3.5 w-3.5" /> },
+  ];
+  const isAdvancedActive =
+    activeTab === "sentiment" || activeTab === "library" || activeTab === "settings";
 
   return (
     <div className="min-h-screen bg-[#090b10] text-slate-100">
@@ -1246,12 +1343,15 @@ export function DepthcastsApp({
                 </button>
               )}
 
-              <nav className="flex flex-wrap gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+              <nav className="relative flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
                 {navItems.map((item) => (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setAdvancedMenuOpen(false);
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                       activeTab === item.id
                         ? "bg-indigo-500 text-white shadow"
@@ -1268,6 +1368,46 @@ export function DepthcastsApp({
                     )}
                   </button>
                 ))}
+
+                {/* Advanced dropdown: Sentiment, Feeds & Samples, Voice & Settings */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setAdvancedMenuOpen((o) => !o)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                      isAdvancedActive || advancedMenuOpen
+                        ? "bg-indigo-500 text-white shadow"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                    <span>Advanced</span>
+                    <ChevronDown className="h-3 w-3" />
+                  </button>
+
+                  {advancedMenuOpen && (
+                    <div className="absolute right-0 z-40 mt-2 w-48 rounded-2xl border border-white/15 bg-[#121622] p-1.5 shadow-2xl">
+                      {advancedNavItems.map((adv) => (
+                        <button
+                          key={adv.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(adv.id);
+                            setAdvancedMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
+                            activeTab === adv.id
+                              ? "bg-indigo-500/25 text-white"
+                              : "text-slate-300 hover:bg-white/10 hover:text-white"
+                          }`}
+                        >
+                          {adv.icon}
+                          <span>{adv.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </nav>
             </div>
           </div>

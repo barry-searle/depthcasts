@@ -104,12 +104,28 @@ export interface LiveWhisperHealth {
 }
 
 /**
+ * Determines whether to use the local Whisper URL.
+ * On Cloud Run (K_SERVICE is set), localhost/127.0.0.1 is unreachable, so we
+ * automatically fall back to Cloud Run Whisper while keeping Mac dev on M5 Max.
+ */
+function shouldUseLocalWhisper(poolConfig: { mode: string; localUrl?: string }): boolean {
+  if (poolConfig.mode !== "local") return false;
+  if (process.env.K_SERVICE) {
+    const url = (poolConfig.localUrl || "").toLowerCase();
+    if (!url || url.includes("127.0.0.1") || url.includes("localhost")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Queries the live Whisper service's /health endpoint (with OIDC auth for Cloud Run)
  * so the Admin UI always shows the ACTUAL verified hardware running in production.
  */
 export async function fetchLiveWhisperHealth(): Promise<LiveWhisperHealth> {
   const poolConfig = await getWhisperPoolConfig();
-  const isLocal = poolConfig.mode === "local";
+  const isLocal = shouldUseLocalWhisper(poolConfig);
   const baseUrl = (
     isLocal
       ? poolConfig.localUrl
@@ -192,7 +208,7 @@ export async function openCloudRunWhisperStream(params: {
   startOffsetSec?: number;
 }): Promise<Response> {
   const poolConfig = await getWhisperPoolConfig();
-  const isLocal = poolConfig.mode === "local";
+  const isLocal = shouldUseLocalWhisper(poolConfig);
   const baseUrl = (
     isLocal
       ? poolConfig.localUrl

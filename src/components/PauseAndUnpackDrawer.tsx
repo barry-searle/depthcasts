@@ -142,12 +142,29 @@ export function PauseAndUnpackDrawer({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const ttsBlobUrlRef = useRef<string | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const ttsGenerationRef = useRef<number>(0);
+  const followUpTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isStreamingRef = useRef<boolean>(false);
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
 
   const stopSpeech = () => {
+    // Invalidate any in-flight /api/tts request and cancel pending follow-up mic timer
+    ttsGenerationRef.current += 1;
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (followUpTimerRef.current) {
+      clearTimeout(followUpTimerRef.current);
+      followUpTimerRef.current = null;
+    }
     if (ttsAudioRef.current) {
+      ttsAudioRef.current.onended = null;
+      ttsAudioRef.current.onerror = null;
       ttsAudioRef.current.pause();
+      ttsAudioRef.current.src = "";
       ttsAudioRef.current = null;
     }
     if (ttsBlobUrlRef.current) {
@@ -167,12 +184,16 @@ export function PauseAndUnpackDrawer({
     if (!clean) return;
 
     stopSpeech();
+    const myGen = ttsGenerationRef.current;
+    const abortController = new AbortController();
+    ttsAbortRef.current = abortController;
     setIsSpeaking(true);
 
     try {
       const res = await fetch("/api/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: abortController.signal,
         body: JSON.stringify({
           text: clean,
           voiceName: voiceSettings.cloudVoiceId,
@@ -180,12 +201,14 @@ export function PauseAndUnpackDrawer({
         }),
       });
 
+      if (myGen !== ttsGenerationRef.current || !isOpenRef.current) return;
+
       if (!res.ok) {
         throw new Error("Cloud TTS unavailable");
       }
 
       const blob = await res.blob();
-      if (!isOpenRef.current) return;
+      if (myGen !== ttsGenerationRef.current || !isOpenRef.current) return;
 
       const url = URL.createObjectURL(blob);
       ttsBlobUrlRef.current = url;
@@ -193,23 +216,34 @@ export function PauseAndUnpackDrawer({
       const audio = new Audio(url);
       ttsAudioRef.current = audio;
       audio.onended = () => {
+        if (myGen !== ttsGenerationRef.current) return;
         stopSpeech();
         if (
           autoFollowUpListen &&
           voiceSettings.conversationalMode &&
           isOpenRef.current
         ) {
-          setTimeout(() => {
-            if (isOpenRef.current) {
+          followUpTimerRef.current = setTimeout(() => {
+            followUpTimerRef.current = null;
+            if (isOpenRef.current && !isStreamingRef.current) {
               toggleVoiceCapture(true);
             }
           }, 250);
         }
       };
-      audio.onerror = () => stopSpeech();
+      audio.onerror = () => {
+        if (myGen === ttsGenerationRef.current) stopSpeech();
+      };
+      if (myGen !== ttsGenerationRef.current || !isOpenRef.current) {
+        audio.pause();
+        URL.revokeObjectURL(url);
+        return;
+      }
       await audio.play();
     } catch {
-      stopSpeech();
+      if (myGen === ttsGenerationRef.current) {
+        stopSpeech();
+      }
     }
   };
 
@@ -243,9 +277,20 @@ export function PauseAndUnpackDrawer({
 
   async function sendQuestion(promptText: string, fromVoice = false) {
     const trimmed = promptText.trim();
-    if (!trimmed || isStreaming) return;
+    if (!trimmed || isStreaming || isStreamingRef.current) return;
 
+    // Stop any active speech or mic capture before starting the new turn
     stopSpeech();
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      recognitionRef.current = null;
+      setIsListening(false);
+    }
 
     const userMsg: ArgueMessage = {
       role: "user",
@@ -260,6 +305,7 @@ export function PauseAndUnpackDrawer({
       { role: "assistant", content: "", timestampMs: capturedTimestampMs },
     ]);
     setInput("");
+    isStreamingRef.current = true;
     setIsStreaming(true);
 
     let finalAssistantText = "";
@@ -351,8 +397,9 @@ export function PauseAndUnpackDrawer({
         return updated;
       });
     } finally {
+      isStreamingRef.current = false;
       setIsStreaming(false);
-      if (finalAssistantText) {
+      if (finalAssistantText && isOpenRef.current) {
         speakResponse(finalAssistantText, fromVoice || voiceSettings.conversationalMode);
       }
     }

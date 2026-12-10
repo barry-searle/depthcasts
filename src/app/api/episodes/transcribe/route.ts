@@ -24,9 +24,23 @@ import { TranscriptSegment } from "@/lib/types";
 export const maxDuration = 300;
 
 export async function POST(request: NextRequest) {
-  let body: { episodeId?: string; language?: string };
+  let body: {
+    episodeId?: string;
+    language?: string;
+    episode?: {
+      id?: string;
+      guid?: string;
+      title?: string;
+      podcastTitle?: string;
+      description?: string;
+      pubDate?: string;
+      durationSec?: number;
+      artworkUrl?: string;
+      audioUrl?: string;
+    };
+  };
   try {
-    body = (await request.json()) as { episodeId?: string; language?: string };
+    body = (await request.json()) as typeof body;
   } catch {
     return new Response(JSON.stringify({ error: "Invalid JSON payload." }), {
       status: 400,
@@ -42,7 +56,24 @@ export async function POST(request: NextRequest) {
     });
   }
 
-  const episode = await episodeStore.getById(episodeId);
+  let episode = await episodeStore.getById(episodeId);
+  if (!episode && body.episode?.audioUrl) {
+    // Hydrate newly queued episode on stateless Cloud Run instances
+    episode = await episodeStore.save({
+      id: episodeId,
+      guid: body.episode.guid || body.episode.audioUrl,
+      title: body.episode.title || "Untitled Episode",
+      podcastTitle: body.episode.podcastTitle || "Podcast",
+      description: body.episode.description,
+      pubDate: body.episode.pubDate,
+      durationSec: body.episode.durationSec,
+      artworkUrl: body.episode.artworkUrl,
+      audioUrl: body.episode.audioUrl,
+      transcriptStatus: "whisper_required",
+      segments: [],
+      ingestedAt: new Date().toISOString(),
+    });
+  }
   if (!episode) {
     return new Response(JSON.stringify({ error: `Episode "${episodeId}" not found.` }), {
       status: 404,

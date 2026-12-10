@@ -22,9 +22,21 @@ export interface EpisodePlaybackProgress {
   updatedAt: string;
 }
 
+export interface QueuedEpisodeStub {
+  id: string;
+  guid?: string;
+  title: string;
+  podcastTitle: string;
+  audioUrl: string;
+  artworkUrl?: string;
+  durationSec?: number;
+  pubDate?: string;
+}
+
 export interface UserPlaybackState {
   lastEpisodeId?: string;
   nextUpOrder?: string[];
+  nextUpItems?: QueuedEpisodeStub[];
   progressByEpisode: Record<string, EpisodePlaybackProgress>;
   updatedAt: string;
 }
@@ -50,6 +62,7 @@ export async function getUserPlaybackState(email: string): Promise<UserPlaybackS
     return {
       lastEpisodeId: data?.lastEpisodeId,
       nextUpOrder: Array.isArray(data?.nextUpOrder) ? data.nextUpOrder : undefined,
+      nextUpItems: Array.isArray(data?.nextUpItems) ? data.nextUpItems : undefined,
       progressByEpisode:
         data?.progressByEpisode && typeof data.progressByEpisode === "object"
           ? data.progressByEpisode
@@ -74,6 +87,7 @@ export async function updateUserPlaybackState(
     playbackRate?: number;
     lastEpisodeId?: string;
     nextUpOrder?: string[];
+    nextUpItems?: QueuedEpisodeStub[];
   }
 ): Promise<UserPlaybackState> {
   const ref = playbackDocRef(email);
@@ -98,6 +112,7 @@ export async function updateUserPlaybackState(
   const nextState: UserPlaybackState = {
     lastEpisodeId: patch.lastEpisodeId || patch.episodeId || current.lastEpisodeId,
     nextUpOrder: Array.isArray(patch.nextUpOrder) ? patch.nextUpOrder : current.nextUpOrder,
+    nextUpItems: Array.isArray(patch.nextUpItems) ? patch.nextUpItems : current.nextUpItems,
     progressByEpisode: nextProgress,
     updatedAt: now,
   };

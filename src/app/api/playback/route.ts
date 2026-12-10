@@ -37,6 +37,16 @@ export async function PUT(request: NextRequest) {
       playbackRate?: number;
       lastEpisodeId?: string;
       nextUpOrder?: string[];
+      nextUpItems?: Array<{
+        id: string;
+        guid?: string;
+        title: string;
+        podcastTitle: string;
+        audioUrl: string;
+        artworkUrl?: string;
+        durationSec?: number;
+        pubDate?: string;
+      }>;
     };
     const state = await updateUserPlaybackState(email, body);
     return NextResponse.json({ email, state });
