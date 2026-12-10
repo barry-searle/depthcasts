@@ -16,14 +16,21 @@ import {
   Cloud,
   BookmarkCheck,
   ChevronDown,
+  Compass,
+  FolderHeart,
+  LayoutGrid,
+  User,
+  SlidersHorizontal,
 } from "lucide-react";
 import { ArgueMessage, EpisodeRecord, TranscriptSegment } from "@/lib/types";
 import type { SentimentMatch } from "@/app/api/sentiment/route";
 import type { InsightHighlight } from "@/app/api/highlights/route";
 import type { FollowedPodcast } from "@/lib/following-store";
 import { EpisodeLoader } from "./EpisodeLoader";
-import { SearchView } from "./SearchView";
+import { DiscoverView } from "./DiscoverView";
 import { FollowingView } from "./FollowingView";
+import { PlaylistsView } from "./PlaylistsView";
+import { ProfileView } from "./ProfileView";
 import { SentimentView } from "./SentimentView";
 import { NextUpView, QueueItem } from "./NextUpView";
 import { SettingsView } from "./SettingsView";
@@ -38,9 +45,11 @@ import {
 
 export type AppTab =
   | "player"
-  | "search"
   | "following"
+  | "playlists"
+  | "search"
   | "next-up"
+  | "profile"
   | "sentiment"
   | "library"
   | "settings";
@@ -1236,23 +1245,23 @@ export function DepthcastsApp({
     });
   };
 
-  const navItems: Array<{ id: AppTab; label: string; shortLabel: string; icon: React.ReactNode; badge?: number }> = [
-    { id: "player", label: "Player", shortLabel: "Player", icon: <Radio className="h-3.5 w-3.5" /> },
-    { id: "search", label: "Search", shortLabel: "Search", icon: <Search className="h-3.5 w-3.5" /> },
+  const navItems: Array<{ id: AppTab; label: string; icon: React.ReactNode; badge?: number }> = [
+    { id: "player", label: "Now Playing", icon: <Radio className="h-4 w-4" /> },
     {
       id: "following",
-      label: "Following",
-      shortLabel: "Follow",
-      icon: <BookmarkCheck className="h-3.5 w-3.5" />,
+      label: "Podcasts",
+      icon: <LayoutGrid className="h-4 w-4" />,
       badge: followedPodcasts.length > 0 ? followedPodcasts.length : undefined,
     },
+    { id: "playlists", label: "Playlists & Downloaded", icon: <FolderHeart className="h-4 w-4" /> },
+    { id: "search", label: "Discover", icon: <Compass className="h-4 w-4" /> },
     {
       id: "next-up",
-      label: "Next Up",
-      shortLabel: "Queue",
-      icon: <ListMusic className="h-3.5 w-3.5" />,
+      label: "Up Next",
+      icon: <ListMusic className="h-4 w-4" />,
       badge: queue.length > 0 ? queue.length : undefined,
     },
+    { id: "profile", label: "Profile & Analytics", icon: <User className="h-4 w-4" /> },
   ];
 
   const advancedNavItems: Array<{ id: AppTab; label: string; icon: React.ReactNode }> = [
@@ -1262,6 +1271,10 @@ export function DepthcastsApp({
   ];
   const isAdvancedActive =
     activeTab === "sentiment" || activeTab === "library" || activeTab === "settings";
+  const totalUnpackTurns = Object.values(chatByEpisode).reduce(
+    (acc, list) => acc + list.filter((m) => m.role === "user").length,
+    0
+  );
 
   return (
     <div className="min-h-screen bg-[#090b10] text-slate-100">
@@ -1343,46 +1356,46 @@ export function DepthcastsApp({
                 </button>
               )}
 
-              <nav className="relative flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+              <nav className="relative flex items-center gap-1 rounded-2xl border border-white/10 bg-white/5 p-1">
                 {navItems.map((item) => (
                   <button
                     key={item.id}
                     type="button"
+                    title={item.label}
+                    aria-label={item.label}
                     onClick={() => {
                       setActiveTab(item.id);
                       setAdvancedMenuOpen(false);
                     }}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition ${
                       activeTab === item.id
-                        ? "bg-indigo-500 text-white shadow"
-                        : "text-slate-400 hover:text-white"
+                        ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/30"
+                        : "text-slate-400 hover:bg-white/10 hover:text-white"
                     }`}
                   >
                     {item.icon}
-                    <span className="hidden md:inline">{item.label}</span>
-                    <span className="md:hidden">{item.shortLabel}</span>
                     {item.badge !== undefined && (
-                      <span className="rounded-full bg-amber-400 px-1.5 py-0.2 text-[10px] font-bold text-slate-950">
+                      <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-bold text-slate-950">
                         {item.badge}
                       </span>
                     )}
                   </button>
                 ))}
 
-                {/* Advanced dropdown: Sentiment, Feeds & Samples, Voice & Settings */}
+                {/* Advanced square icon dropdown: Sentiment, Feeds & Samples, Voice & Settings */}
                 <div className="relative">
                   <button
                     type="button"
+                    title="Advanced (Sentiment, Feeds, Voice)"
+                    aria-label="Advanced"
                     onClick={() => setAdvancedMenuOpen((o) => !o)}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    className={`flex h-9 w-9 items-center justify-center rounded-xl transition ${
                       isAdvancedActive || advancedMenuOpen
-                        ? "bg-indigo-500 text-white shadow"
-                        : "text-slate-400 hover:text-white"
+                        ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/30"
+                        : "text-slate-400 hover:bg-white/10 hover:text-white"
                     }`}
                   >
-                    <Settings className="h-3.5 w-3.5" />
-                    <span>Advanced</span>
-                    <ChevronDown className="h-3 w-3" />
+                    <SlidersHorizontal className="h-4 w-4" />
                   </button>
 
                   {advancedMenuOpen && (
@@ -1417,7 +1430,7 @@ export function DepthcastsApp({
       {/* Main Content */}
       <main className="mx-auto max-w-5xl px-4 pt-5">
         {activeTab === "search" ? (
-          <SearchView
+          <DiscoverView
             onSelectEpisode={handleSelectEpisode}
             onAddToQueue={handleAddToQueue}
             isEpisodeInQueue={isEpisodeInQueue}
@@ -1435,9 +1448,29 @@ export function DepthcastsApp({
             onCheckForNewEpisodes={handleCheckForNewEpisodes}
             onOpenNextUp={() => setActiveTab("next-up")}
           />
+        ) : activeTab === "playlists" ? (
+          <PlaylistsView
+            episodes={episodes}
+            onPlayEpisode={(ep) => handleSelectEpisode(ep)}
+            onAddToQueue={handleAddToQueue}
+          />
+        ) : activeTab === "profile" ? (
+          <ProfileView
+            followedCount={followedPodcasts.length}
+            episodes={episodes}
+            queueCount={queue.length}
+            unpackTurnCount={totalUnpackTurns}
+            onOpenAdvancedTab={(tab) => setActiveTab(tab)}
+          />
         ) : activeTab === "next-up" ? (
           <NextUpView
             episodes={episodes}
+            activeEpisode={activeEpisode}
+            isPlaying={isPlaying}
+            currentTimeMs={currentTimeMs}
+            durationMs={durationMs}
+            onTogglePlay={togglePlay}
+            onOpenPlayer={() => setActiveTab("player")}
             queue={queue}
             onAddToQueue={handleAddToQueue}
             onRemoveFromQueue={handleRemoveFromQueue}

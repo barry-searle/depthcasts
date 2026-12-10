@@ -4,6 +4,7 @@ import React, { useRef, useState } from "react";
 import {
   ListMusic,
   Play,
+  Pause,
   Activity,
   Trash2,
   Loader2,
@@ -18,7 +19,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { EpisodeRecord } from "@/lib/types";
-import { formatDurationSec } from "@/lib/time";
+import { formatDurationSec, formatTimeMs } from "@/lib/time";
 
 export interface QueueItem {
   episodeId: string;
@@ -31,6 +32,12 @@ export interface QueueItem {
 
 interface NextUpViewProps {
   episodes: EpisodeRecord[];
+  activeEpisode?: EpisodeRecord;
+  isPlaying?: boolean;
+  currentTimeMs?: number;
+  durationMs?: number;
+  onTogglePlay?: () => void;
+  onOpenPlayer?: () => void;
   queue: QueueItem[];
   onAddToQueue: (episode: EpisodeRecord) => void;
   onRemoveFromQueue: (episodeId: string) => void;
@@ -44,6 +51,12 @@ interface NextUpViewProps {
 
 export function NextUpView({
   episodes,
+  activeEpisode,
+  isPlaying,
+  currentTimeMs = 0,
+  durationMs = 0,
+  onTogglePlay,
+  onOpenPlayer,
   queue,
   onAddToQueue,
   onRemoveFromQueue,
@@ -120,6 +133,52 @@ export function NextUpView({
 
   return (
     <div className="space-y-6 pb-40">
+      {/* Now Playing Card */}
+      {activeEpisode && (
+        <section className="rounded-2xl border border-indigo-400/30 bg-indigo-500/10 p-4">
+          <p className="text-[11px] font-semibold tracking-wider text-indigo-300 uppercase">
+            Now Playing
+          </p>
+          <div className="mt-2.5 flex items-center gap-3">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={activeEpisode.artworkUrl || "/icons/icon-192.png"}
+              alt={activeEpisode.podcastTitle}
+              onClick={onOpenPlayer}
+              className="h-14 w-14 shrink-0 cursor-pointer rounded-xl object-cover shadow-md ring-1 ring-white/15"
+            />
+            <button
+              type="button"
+              onClick={onOpenPlayer}
+              className="min-w-0 flex-1 text-left"
+            >
+              <p className="truncate text-[11px] font-semibold text-indigo-200 uppercase">
+                {activeEpisode.podcastTitle}
+              </p>
+              <h3 className="truncate text-sm font-bold text-white">{activeEpisode.title}</h3>
+              <p className="mt-0.5 font-mono text-[11px] text-slate-300">
+                {formatTimeMs(currentTimeMs)} / {formatTimeMs(durationMs)}
+              </p>
+            </button>
+            {onTogglePlay && (
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                title={isPlaying ? "Pause" : "Play"}
+                aria-label={isPlaying ? "Pause" : "Play"}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-slate-950 shadow transition hover:bg-indigo-100"
+              >
+                {isPlaying ? (
+                  <Pause className="h-5 w-5" />
+                ) : (
+                  <Play className="h-5 w-5 fill-current" />
+                )}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Queue Header & Active Queue */}
       <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
         <div className="flex items-center justify-between gap-2">
@@ -290,41 +349,44 @@ export function NextUpView({
                         <button
                           type="button"
                           onClick={() => onRetryQueueItem(item.episodeId)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-400/15 px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-400/25"
+                          title="Retry transcription"
+                          aria-label={`Retry ${ep.title}`}
+                          className="flex h-9 w-9 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-400/15 text-amber-200 transition hover:bg-amber-400/25"
                         >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          Retry
+                          <RefreshCw className="h-4 w-4" />
                         </button>
                       )}
 
                       <button
                         type="button"
                         onClick={() => onPlayEpisode(ep)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500"
+                        title="Play episode"
+                        aria-label={`Play ${ep.title}`}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-white transition hover:bg-indigo-500"
                       >
-                        <Play className="h-3.5 w-3.5 fill-current" />
-                        Play
+                        <Play className="h-4 w-4 fill-current" />
                       </button>
 
                       {isReady && (
                         <button
                           type="button"
                           onClick={() => onOpenSentimentForEpisode(ep)}
-                          className="hidden items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/25 sm:inline-flex"
+                          title="Sentiment analysis"
+                          aria-label={`Sentiment for ${ep.title}`}
+                          className="hidden h-9 w-9 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 transition hover:bg-emerald-500/25 sm:flex"
                         >
-                          <Activity className="h-3.5 w-3.5" />
-                          Sentiment
+                          <Activity className="h-4 w-4" />
                         </button>
                       )}
 
                       <button
                         type="button"
                         onClick={() => onRemoveFromQueue(item.episodeId)}
-                        aria-label={`Remove ${ep.title} from Next Up`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                        title="Remove from Up Next"
+                        aria-label={`Remove ${ep.title} from Up Next`}
+                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-400/30 bg-rose-500/10 text-rose-200 transition hover:bg-rose-500/25"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline">Remove</span>
+                        <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
@@ -370,21 +432,22 @@ export function NextUpView({
                   <button
                     type="button"
                     onClick={() => onAddToQueue(ep)}
-                    className="inline-flex items-center gap-1 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
+                    title="Add to Up Next"
+                    aria-label={`Add ${ep.title} to Up Next`}
+                    className="flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-400/40 bg-indigo-500/15 text-indigo-200 transition hover:bg-indigo-500/25"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    Next Up
+                    <Plus className="h-4 w-4" />
                   </button>
 
                   {onDeleteFromLibrary && (
                     <button
                       type="button"
                       onClick={() => onDeleteFromLibrary(ep.id)}
+                      title="Delete from library"
                       aria-label={`Delete ${ep.title} from library`}
-                      className="inline-flex items-center gap-1 rounded-xl border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                      className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-400/30 bg-rose-500/10 text-rose-200 transition hover:bg-rose-500/25"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
+                      <Trash2 className="h-4 w-4" />
                     </button>
                   )}
                 </div>

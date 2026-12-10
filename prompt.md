@@ -67,3 +67,8 @@ Build a lightweight, mobile-first Progressive Web App (PWA) for listening to pod
 - When I try to queue a new episode from a mobile device I just get network errors. It tries 3 times for 15s and fails.
 - When I move from one device to another, by queue seems to get lost. The queue should remain in place. The position in the current episode should also be the same, or close.
 - on the mobile app (web app) sentiment, feeds and voices should be under advanced.
+
+
+## Changelist 1.7
+- make the interface more like pocketcasts (https://www.appsntips.com/home/pocket-casts-review-7/). "Podcasts" comntains podcasts I am following, or subscribe to.  Playlists allows me to group them. Downloaded is a playlist containing all the downloaded podcasts. Discover is like the current "Search". It allows the user to enter an rss feed or search based on categories, genre, tags, and trending.  "Up Next" shows the Queue. Whats currently playing and what is queued up to play next.  Profile shows the logged on users login, number of podcasts they have "Followed", and analystics. We will add to analytics over time.
+- switch to just having clear square icons for the various functions rather than a text descrption on every button.
