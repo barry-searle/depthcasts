@@ -8,7 +8,7 @@ export interface DiscoverCategory {
   genreId?: number;
 }
 
-export const DISCOVER_CATEGORIES: DiscoverCategory[] = [
+const DISCOVER_CATEGORIES: DiscoverCategory[] = [
   { id: "trending", label: "Trending", term: "top podcasts" },
   { id: "ai", label: "AI & Tech", term: "artificial intelligence technology", genreId: 1318 },
   { id: "business", label: "Business", term: "business startups investing", genreId: 1321 },
