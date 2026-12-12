@@ -5,17 +5,15 @@ import {
   saveFollowedPodcast,
 } from "@/lib/following-store";
 import { hydrateFeedEpisode, parseRssFeedDirect } from "@/lib/rss-helpers";
+import { resolveRequestUserEmail } from "@/lib/user-library";
 import { EpisodeRecord } from "@/lib/types";
 
-/**
- * POST /api/following/check
- * Checks followed podcasts' RSS feeds for new episodes not yet in `seenGuids`.
- * Newly discovered episodes are hydrated (checking Firestore+GCS first) and returned
- * so the client automatically adds them to the "Next Up" queue for proactive transcription.
- *
- * Pass `{ id, queueLatestIfNoneNew: true }` to force-queue the latest episode of a show.
- */
 export async function POST(request: NextRequest) {
+  const email = await resolveRequestUserEmail(request);
+  if (!email) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+
   try {
     const body = (await request.json().catch(() => ({}))) as {
       id?: string;
@@ -23,10 +21,10 @@ export async function POST(request: NextRequest) {
     };
 
     const targets = body.id
-      ? ([await getFollowedPodcast(body.id)].filter(Boolean) as Awaited<
+      ? ([await getFollowedPodcast(email, body.id)].filter(Boolean) as Awaited<
           ReturnType<typeof listFollowedPodcasts>
         >)
-      : await listFollowedPodcasts();
+      : await listFollowedPodcasts(email);
 
     const newEpisodes: EpisodeRecord[] = [];
     const now = new Date().toISOString();
@@ -39,7 +37,6 @@ export async function POST(request: NextRequest) {
         const seen = new Set(podcast.seenGuids || []);
         const unseen = parsed.episodes.filter((ep) => !seen.has(ep.guid));
 
-        // Cap to at most 3 brand-new episodes per check to avoid flooding the queue
         for (const ep of unseen.slice(0, 3)) {
           const hydrated = await hydrateFeedEpisode(ep, podcast.podcastTitle);
           newEpisodes.push(hydrated);
@@ -51,7 +48,7 @@ export async function POST(request: NextRequest) {
         }
 
         const latest = parsed.episodes[0];
-        await saveFollowedPodcast({
+        await saveFollowedPodcast(email, {
           ...podcast,
           seenGuids: [
             ...parsed.episodes.map((e) => e.guid),
@@ -66,7 +63,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const updatedPodcasts = await listFollowedPodcasts();
+    const updatedPodcasts = await listFollowedPodcasts(email);
 
     return NextResponse.json({
       checkedCount: targets.length,

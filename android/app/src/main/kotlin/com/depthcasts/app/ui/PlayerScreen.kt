@@ -683,7 +683,43 @@ private fun TransportControlsBar(
           IconButton(onClick = { onSkipSeconds(15) }) {
             Icon(Icons.Rounded.Forward10, contentDescription = "Forward 15s", tint = TextPrimary)
           }
-          Spacer(Modifier.width(4.dp))
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Surface(
+            onClick = onOpenUnpack,
+            shape = RoundedCornerShape(24.dp),
+            color = Color.Transparent,
+          ) {
+            Row(
+              modifier = Modifier
+                .background(
+                  Brush.horizontalGradient(listOf(AccentIndigo, AccentCyan)),
+                  shape = RoundedCornerShape(24.dp),
+                )
+                .padding(horizontal = 16.dp, vertical = 11.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(
+                text = "Unpack",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                maxLines = 1,
+              )
+            }
+          }
+
           Surface(
             onClick = onMarkAsPlayed,
             color = if (isPlayed) AccentCyan.copy(alpha = 0.2f) else ObsidianCard,
@@ -701,36 +737,6 @@ private fun TransportControlsBar(
                 modifier = Modifier.size(18.dp),
               )
             }
-          }
-        }
-
-        Surface(
-          onClick = onOpenUnpack,
-          shape = RoundedCornerShape(24.dp),
-          color = Color.Transparent,
-        ) {
-          Row(
-            modifier = Modifier
-              .background(
-                Brush.horizontalGradient(listOf(AccentIndigo, AccentCyan)),
-                shape = RoundedCornerShape(24.dp),
-              )
-              .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.AutoAwesome,
-              contentDescription = null,
-              tint = Color.White,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-              text = "Unpack",
-              color = Color.White,
-              fontWeight = FontWeight.Bold,
-              fontSize = 14.sp,
-            )
           }
         }
       }

@@ -80,7 +80,7 @@ export function DepthcastsApp({
   const [episodes, setEpisodes] = useState<EpisodeRecord[]>(initialEpisodes);
   const [activeEpisode, setActiveEpisode] = useState<EpisodeRecord>(defaultEpisode);
   const [activeTab, setActiveTab] = useState<AppTab>(initialTab);
-  const [playerLayout, setPlayerLayout] = useState<PlayerLayout>("split");
+  const [playerLayout, setPlayerLayout] = useState<PlayerLayout>("artwork");
   const [showPlayerQueue, setShowPlayerQueue] = useState(true);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -102,6 +102,9 @@ export function DepthcastsApp({
   const activeTranscribeAbortRef = useRef<{ episodeId: string; controller: AbortController } | null>(null);
   const cloudProgressRef = useRef<Record<string, { positionMs: number; updatedAt?: string }>>({});
   const [playedEpisodeIds, setPlayedEpisodeIds] = useState<Set<string>>(new Set());
+  const [totalListeningSec, setTotalListeningSec] = useState<number>(0);
+  const [cloudUnpackCount, setCloudUnpackCount] = useState<number>(0);
+  const unflushedListeningSecRef = useRef<number>(0);
   const lastCloudSyncAtRef = useRef<number>(0);
 
   const syncPlaybackToCloud = useCallback(
@@ -112,6 +115,11 @@ export function DepthcastsApp({
         durationMs?: number;
         playbackRate?: number;
         completed?: boolean;
+        markPlayedEpisodeId?: string;
+        addLibraryEpisodeId?: string;
+        removeLibraryEpisodeId?: string;
+        addListeningSec?: number;
+        incrementUnpackCount?: boolean;
         lastEpisodeId?: string;
         nextUpOrder?: string[];
         nextUpItems?: Array<{
@@ -131,9 +139,20 @@ export function DepthcastsApp({
       if (!force && now - lastCloudSyncAtRef.current < 10_000) return;
       lastCloudSyncAtRef.current = now;
 
-      if (payload.episodeId && typeof payload.positionMs === "number") {
-        cloudProgressRef.current[payload.episodeId] = {
-          positionMs: payload.positionMs,
+      const pendingSec = unflushedListeningSecRef.current;
+      const mergedListeningSec = (payload.addListeningSec || 0) + pendingSec;
+      if (pendingSec > 0) {
+        unflushedListeningSecRef.current = 0;
+      }
+
+      const body =
+        mergedListeningSec > 0
+          ? { ...payload, addListeningSec: mergedListeningSec }
+          : payload;
+
+      if (body.episodeId && typeof body.positionMs === "number") {
+        cloudProgressRef.current[body.episodeId] = {
+          positionMs: body.positionMs,
           updatedAt: new Date(now).toISOString(),
         };
       }
@@ -141,7 +160,7 @@ export function DepthcastsApp({
       fetch("/api/playback", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       }).catch(() => {});
     },
     []
@@ -212,7 +231,7 @@ export function DepthcastsApp({
       if (SPEED_STEPS.includes(savedSpeed)) {
         setPlaybackRate(savedSpeed);
       }
-      const savedLayout = localStorage.getItem("intellicast:player-layout") as PlayerLayout | null;
+      const savedLayout = localStorage.getItem("depthcasts:player-layout-v2") as PlayerLayout | null;
       if (savedLayout === "split" || savedLayout === "artwork" || savedLayout === "transcript") {
         setPlayerLayout(savedLayout);
       }
@@ -225,7 +244,7 @@ export function DepthcastsApp({
   const updatePlayerLayout = (next: PlayerLayout) => {
     setPlayerLayout(next);
     try {
-      localStorage.setItem("intellicast:player-layout", next);
+      localStorage.setItem("depthcasts:player-layout-v2", next);
     } catch {
       // ignore
     }
@@ -274,6 +293,8 @@ export function DepthcastsApp({
             lastEpisodeId?: string;
             nextUpOrder?: string[];
             playedEpisodeIds?: string[];
+            totalListeningSec?: number;
+            unpackCount?: number;
             nextUpItems?: Array<{
               id: string;
               guid?: string;
@@ -293,6 +314,12 @@ export function DepthcastsApp({
         cloudProgressRef.current = prog;
         if (Array.isArray(data.state.playedEpisodeIds)) {
           setPlayedEpisodeIds(new Set(data.state.playedEpisodeIds));
+        }
+        if (typeof data.state.totalListeningSec === "number") {
+          setTotalListeningSec(data.state.totalListeningSec);
+        }
+        if (typeof data.state.unpackCount === "number") {
+          setCloudUnpackCount(data.state.unpackCount);
         }
 
         // Hydrate any queued episode stubs from Firestore so cross-device queues never lose items
@@ -373,7 +400,9 @@ export function DepthcastsApp({
       const audio = audioRef.current;
       if (!audio || !activeEpisode) return;
       const ms = Math.round(audio.currentTime * 1000);
-      if (ms <= 0) return;
+      const pendingSec = unflushedListeningSecRef.current;
+      if (ms <= 0 && pendingSec <= 0) return;
+      unflushedListeningSecRef.current = 0;
       try {
         navigator.sendBeacon(
           "/api/playback",
@@ -385,6 +414,7 @@ export function DepthcastsApp({
                 positionMs: ms,
                 durationMs: Math.round((audio.duration || 0) * 1000),
                 playbackRate: audio.playbackRate,
+                ...(pendingSec > 0 ? { addListeningSec: pendingSec } : {}),
               }),
             ],
             { type: "application/json" }
@@ -829,7 +859,13 @@ export function DepthcastsApp({
             statusMessage: hasSegments ? "Ready" : "Queued",
           },
         ];
-        syncPlaybackToCloud(buildNextUpSyncPayload(nextQueue), true);
+        syncPlaybackToCloud(
+          {
+            addLibraryEpisodeId: targetId,
+            ...buildNextUpSyncPayload(nextQueue),
+          },
+          true
+        );
         return nextQueue;
       });
     },
@@ -916,6 +952,7 @@ export function DepthcastsApp({
         positionMs: finalDur,
         durationMs: finalDur,
         completed: true,
+        markPlayedEpisodeId: epId,
         lastEpisodeId: nextEp?.id || epId,
         ...queueSync,
       },
@@ -1285,6 +1322,13 @@ export function DepthcastsApp({
     }
     setActiveEpisode(selected);
     setActiveTab("player");
+    syncPlaybackToCloud(
+      {
+        addLibraryEpisodeId: selected.id,
+        lastEpisodeId: selected.id,
+      },
+      true
+    );
   };
 
   const currentEpisodeMessages = chatByEpisode[activeEpisode.id] || [];
@@ -1294,6 +1338,12 @@ export function DepthcastsApp({
     setChatByEpisode((prev) => {
       const current = prev[activeEpisode.id] || [];
       const next = typeof updater === "function" ? updater(current) : updater;
+      const prevUserCount = current.filter((m) => m.role === "user").length;
+      const nextUserCount = next.filter((m) => m.role === "user").length;
+      if (nextUserCount > prevUserCount) {
+        setCloudUnpackCount((c) => c + (nextUserCount - prevUserCount));
+        syncPlaybackToCloud({ incrementUnpackCount: true }, true);
+      }
       return { ...prev, [activeEpisode.id]: next };
     });
   };
@@ -1341,7 +1391,13 @@ export function DepthcastsApp({
           setCurrentTimeMs(ms);
           const wholeSec = Math.floor(sec);
           if (wholeSec !== lastSavedSecRef.current) {
+            const deltaSec =
+              lastSavedSecRef.current >= 0 ? wholeSec - lastSavedSecRef.current : 0;
             lastSavedSecRef.current = wholeSec;
+            if (!e.currentTarget.paused && deltaSec > 0 && deltaSec <= 5) {
+              unflushedListeningSecRef.current += deltaSec;
+              setTotalListeningSec((prev) => prev + deltaSec);
+            }
             try {
               localStorage.setItem(`intellicast:pos:${activeEpisode.id}`, String(ms));
             } catch {
@@ -1512,7 +1568,9 @@ export function DepthcastsApp({
             followedCount={followedPodcasts.length}
             episodes={episodes}
             queueCount={queue.length}
-            unpackTurnCount={totalUnpackTurns}
+            playedCount={playedEpisodeIds.size}
+            totalListeningSec={totalListeningSec}
+            unpackTurnCount={Math.max(cloudUnpackCount, totalUnpackTurns)}
             onOpenAdvancedTab={(tab) => setActiveTab(tab)}
           />
         ) : activeTab === "next-up" ? (

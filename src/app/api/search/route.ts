@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { episodeStore } from "@/lib/store";
+import { SAMPLE_EPISODES } from "@/lib/sample-episodes";
 import { EpisodeRecord, TranscriptSegment } from "@/lib/types";
+import { getEpisodesForUser, resolveRequestUserEmail } from "@/lib/user-library";
 
 export interface LocalTranscriptMatch {
   episode: EpisodeRecord;
@@ -91,8 +92,9 @@ export async function GET(request: NextRequest) {
     return terms.every((t) => h.includes(t));
   };
 
-  // 1. Search local library & synced transcripts
-  const allLocal = await episodeStore.listAll();
+  // 1. Search the signed-in user's own library & synced transcripts
+  const email = await resolveRequestUserEmail(request);
+  const allLocal = email ? await getEpisodesForUser(email) : [SAMPLE_EPISODES[0]];
   const localMatches: LocalTranscriptMatch[] = [];
 
   for (const ep of allLocal) {

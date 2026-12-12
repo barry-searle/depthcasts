@@ -1,21 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/admin-auth";
-import { INITIAL_ADMIN_EMAIL } from "@/lib/admin-store";
 import { getUserPlaybackState, updateUserPlaybackState } from "@/lib/playback-store";
-
-async function resolveUserEmail(request: NextRequest): Promise<string | null> {
-  const user = await requireUser(request);
-  if (user?.email) return user.email;
-  // Allow localhost dev without OAuth configured to still sync under the default admin account
-  const host = request.headers.get("host") || "";
-  if (!process.env.K_SERVICE && (host.startsWith("localhost") || host.startsWith("127.0.0.1"))) {
-    return INITIAL_ADMIN_EMAIL;
-  }
-  return null;
-}
+import { resolveRequestUserEmail } from "@/lib/user-library";
 
 export async function GET(request: NextRequest) {
-  const email = await resolveUserEmail(request);
+  const email = await resolveRequestUserEmail(request);
   if (!email) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
@@ -24,7 +12,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  const email = await resolveUserEmail(request);
+  const email = await resolveRequestUserEmail(request);
   if (!email) {
     return NextResponse.json({ error: "Authentication required." }, { status: 401 });
   }
@@ -35,7 +23,6 @@ export async function PUT(request: NextRequest) {
       positionMs?: number;
       durationMs?: number;
       playbackRate?: number;
-      completed?: boolean;
       lastEpisodeId?: string;
       nextUpOrder?: string[];
       nextUpItems?: Array<{
@@ -48,6 +35,12 @@ export async function PUT(request: NextRequest) {
         durationSec?: number;
         pubDate?: string;
       }>;
+      addLibraryEpisodeId?: string;
+      removeLibraryEpisodeId?: string;
+      markPlayedEpisodeId?: string;
+      completed?: boolean;
+      addListeningSec?: number;
+      incrementUnpackCount?: boolean;
     };
     const state = await updateUserPlaybackState(email, body);
     return NextResponse.json({ email, state });

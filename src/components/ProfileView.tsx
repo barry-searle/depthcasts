@@ -22,8 +22,20 @@ interface ProfileViewProps {
   followedCount: number;
   episodes: EpisodeRecord[];
   queueCount: number;
+  playedCount: number;
+  totalListeningSec: number;
   unpackTurnCount: number;
   onOpenAdvancedTab: (tab: "sentiment" | "library" | "settings") => void;
+}
+
+function formatListeningDuration(totalSec: number): string {
+  const safe = Math.max(0, Math.round(totalSec));
+  if (safe < 60) return `${safe}s`;
+  const totalMin = Math.floor(safe / 60);
+  if (totalMin < 60) return `${totalMin}m`;
+  const hours = Math.floor(totalMin / 60);
+  const mins = totalMin % 60;
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 }
 
 interface CurrentUserInfo {
@@ -36,6 +48,8 @@ export function ProfileView({
   followedCount,
   episodes,
   queueCount,
+  playedCount,
+  totalListeningSec,
   unpackTurnCount,
   onOpenAdvancedTab,
 }: ProfileViewProps) {
@@ -64,10 +78,7 @@ export function ProfileView({
   const downloadedCount = episodes.filter(
     (e) => e.segments.length > 0 || e.transcriptStatus === "ready"
   ).length;
-  const totalAudioHours = (
-    episodes.reduce((acc, e) => acc + (e.durationSec || 0), 0) / 3600
-  ).toFixed(1);
-  const totalSegments = episodes.reduce((acc, e) => acc + e.segments.length, 0);
+  const formattedListeningTime = formatListeningDuration(totalListeningSec);
 
   const handleSignOut = async () => {
     await fetch("/api/admin/auth/logout", { method: "POST" }).catch(() => {});
@@ -142,14 +153,12 @@ export function ProfileView({
 
         <div className="mt-4 grid grid-cols-3 gap-2.5">
           <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-            <p className="text-[11px] text-slate-400">Library Audio</p>
-            <p className="mt-1 text-lg font-bold text-white">{totalAudioHours}h</p>
+            <p className="text-[11px] text-slate-400">Listening Time</p>
+            <p className="mt-1 text-lg font-bold text-white">{formattedListeningTime}</p>
           </div>
           <div className="rounded-xl border border-white/10 bg-black/30 p-3">
-            <p className="text-[11px] text-slate-400">Indexed Lines</p>
-            <p className="mt-1 text-lg font-bold text-white">
-              {totalSegments.toLocaleString()}
-            </p>
+            <p className="text-[11px] text-slate-400">Played</p>
+            <p className="mt-1 text-lg font-bold text-white">{playedCount}</p>
           </div>
           <div className="rounded-xl border border-white/10 bg-black/30 p-3">
             <p className="flex items-center gap-1 text-[11px] text-slate-400">

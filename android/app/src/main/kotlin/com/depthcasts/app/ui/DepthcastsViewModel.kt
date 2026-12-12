@@ -46,7 +46,7 @@ data class DepthcastsUiState(
   val transcribeProgressPct: Int = 0,
   val selectedEpisode: EpisodeRecord? = null,
   val activeTab: AppTab = AppTab.Player,
-  val layoutMode: PlayerLayoutMode = PlayerLayoutMode.Split,
+  val layoutMode: PlayerLayoutMode = PlayerLayoutMode.Artwork,
   val highlightsEnabled: Boolean = true,
   val isPlaying: Boolean = false,
   val positionMs: Long = 0L,

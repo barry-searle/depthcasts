@@ -1,12 +1,13 @@
 import crypto from "crypto";
 import { Firestore } from "@google-cloud/firestore";
+import { INITIAL_ADMIN_EMAIL, normalizeEmail } from "./admin-store";
 
 const PROJECT_ID =
   process.env.GCP_PROJECT_ID?.trim() ||
   process.env.WHISPER_GCP_PROJECT?.trim() ||
   "intellicast-516918";
 
-const COLLECTION = "followed_podcasts";
+const LEGACY_COLLECTION = "followed_podcasts";
 
 export interface FollowedPodcast {
   id: string;
@@ -31,6 +32,13 @@ function getDb(): Firestore {
   return db;
 }
 
+function userFollowingCollection(userEmail: string) {
+  return getDb()
+    .collection("users")
+    .doc(normalizeEmail(userEmail))
+    .collection("followed_podcasts");
+}
+
 export function computeFeedId(feedUrl: string): string {
   return crypto
     .createHash("sha256")
@@ -39,33 +47,70 @@ export function computeFeedId(feedUrl: string): string {
     .slice(0, 24);
 }
 
-export async function listFollowedPodcasts(): Promise<FollowedPodcast[]> {
+/**
+ * Lists followed podcasts strictly scoped to a single user.
+ * For the initial admin only, performs a one-time migration from the legacy
+ * top-level `followed_podcasts` collection if their user-scoped collection is empty.
+ */
+export async function listFollowedPodcasts(userEmail: string): Promise<FollowedPodcast[]> {
+  const email = normalizeEmail(userEmail);
+  if (!email) return [];
   try {
-    const snap = await getDb().collection(COLLECTION).get();
-    const list = snap.docs.map((d) => d.data() as FollowedPodcast);
-    return list.sort((a, b) => (b.followedAt || "").localeCompare(a.followedAt || ""));
+    const col = userFollowingCollection(email);
+    const snap = await col.get();
+    if (!snap.empty) {
+      const list = snap.docs.map((d) => d.data() as FollowedPodcast);
+      return list.sort((a, b) => (b.followedAt || "").localeCompare(a.followedAt || ""));
+    }
+
+    // One-time migration for initial admin only so existing subscriptions aren't lost
+    if (email === normalizeEmail(INITIAL_ADMIN_EMAIL)) {
+      const legacySnap = await getDb().collection(LEGACY_COLLECTION).get();
+      if (!legacySnap.empty) {
+        const migrated: FollowedPodcast[] = [];
+        for (const doc of legacySnap.docs) {
+          const data = doc.data() as FollowedPodcast;
+          migrated.push(data);
+          await col.doc(data.id || doc.id).set(data, { merge: true });
+        }
+        return migrated.sort((a, b) => (b.followedAt || "").localeCompare(a.followedAt || ""));
+      }
+    }
+
+    return [];
   } catch (err) {
     console.warn("[following-store] Failed to list followed podcasts:", err);
     return [];
   }
 }
 
-export async function getFollowedPodcast(id: string): Promise<FollowedPodcast | null> {
-  const snap = await getDb().collection(COLLECTION).doc(id).get();
+export async function getFollowedPodcast(
+  userEmail: string,
+  id: string
+): Promise<FollowedPodcast | null> {
+  const email = normalizeEmail(userEmail);
+  if (!email) return null;
+  const snap = await userFollowingCollection(email).doc(id).get();
   if (!snap.exists) return null;
   return snap.data() as FollowedPodcast;
 }
 
-export async function saveFollowedPodcast(podcast: FollowedPodcast): Promise<FollowedPodcast> {
+export async function saveFollowedPodcast(
+  userEmail: string,
+  podcast: FollowedPodcast
+): Promise<FollowedPodcast> {
+  const email = normalizeEmail(userEmail);
   // Keep seenGuids bounded to the most recent 200 GUIDs
   const trimmed: FollowedPodcast = {
     ...podcast,
     seenGuids: Array.from(new Set(podcast.seenGuids)).slice(0, 200),
   };
-  await getDb().collection(COLLECTION).doc(trimmed.id).set(trimmed, { merge: true });
+  await userFollowingCollection(email).doc(trimmed.id).set(trimmed, { merge: true });
   return trimmed;
 }
 
-export async function deleteFollowedPodcast(id: string): Promise<void> {
-  await getDb().collection(COLLECTION).doc(id).delete();
+export async function deleteFollowedPodcast(userEmail: string, id: string): Promise<void> {
+  const email = normalizeEmail(userEmail);
+  if (!email) return;
+  await userFollowingCollection(email).doc(id).delete();
 }

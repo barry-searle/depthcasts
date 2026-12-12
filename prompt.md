@@ -72,3 +72,11 @@ Build a lightweight, mobile-first Progressive Web App (PWA) for listening to pod
 ## Changelist 1.7
 - make the interface more like pocketcasts (https://www.appsntips.com/home/pocket-casts-review-7/). "Podcasts" comntains podcasts I am following, or subscribe to.  Playlists allows me to group them. Downloaded is a playlist containing all the downloaded podcasts. Discover is like the current "Search". It allows the user to enter an rss feed or search based on categories, genre, tags, and trending.  "Up Next" shows the Queue. Whats currently playing and what is queued up to play next.  Profile shows the logged on users login, number of podcasts they have "Followed", and analystics. We will add to analytics over time.
 - switch to just having clear square icons for the various functions rather than a text descrption on every button.
+
+
+## Changelist 1.8
+- I found that when a different user logs in they get my queue and podcasts. This is not the intention. Every new user has their own queue. Their own statistics and listening time.  Change it so every new user starts with a sample podcast.
+
+- move the "Mark as Played" button to the right. I want it slightly separated from the skip forward and play/pause.
+
+- by default do not show the transcription. Default to artwork and play controls.  Have an unpack button to the right of the play controls though, so the user can pause to unpack something.  For some reason on the webapp in player mode on android there is no unpack bitton the the right of the controls.  The unpack button should always be there.

@@ -8,14 +8,24 @@ import {
   saveFollowedPodcast,
 } from "@/lib/following-store";
 import { hydrateFeedEpisode, parseRssFeedDirect } from "@/lib/rss-helpers";
+import { resolveRequestUserEmail } from "@/lib/user-library";
 import { EpisodeRecord } from "@/lib/types";
 
-export async function GET() {
-  const podcasts = await listFollowedPodcasts();
+export async function GET(request: NextRequest) {
+  const email = await resolveRequestUserEmail(request);
+  if (!email) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+  const podcasts = await listFollowedPodcasts(email);
   return NextResponse.json({ podcasts });
 }
 
 export async function POST(request: NextRequest) {
+  const email = await resolveRequestUserEmail(request);
+  if (!email) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+
   try {
     const body = (await request.json()) as {
       feedUrl?: string;
@@ -33,7 +43,7 @@ export async function POST(request: NextRequest) {
     }
 
     const id = computeFeedId(feedUrl);
-    const existing = await getFollowedPodcast(id);
+    const existing = await getFollowedPodcast(email, id);
     if (existing) {
       return NextResponse.json({ podcast: existing, alreadyFollowed: true });
     }
@@ -57,7 +67,7 @@ export async function POST(request: NextRequest) {
       followedAt: now,
     };
 
-    await saveFollowedPodcast(record);
+    await saveFollowedPodcast(email, record);
 
     let queuedEpisode: EpisodeRecord | null = null;
     if (body.queueLatestNow && latest) {
@@ -78,16 +88,21 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
+  const email = await resolveRequestUserEmail(request);
+  if (!email) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
+
   try {
     const body = (await request.json()) as { id?: string; autoTranscribe?: boolean };
     if (!body.id) {
       return NextResponse.json({ error: "`id` is required." }, { status: 400 });
     }
-    const existing = await getFollowedPodcast(body.id);
+    const existing = await getFollowedPodcast(email, body.id);
     if (!existing) {
       return NextResponse.json({ error: "Followed podcast not found." }, { status: 404 });
     }
-    const updated = await saveFollowedPodcast({
+    const updated = await saveFollowedPodcast(email, {
       ...existing,
       autoTranscribe: Boolean(body.autoTranscribe),
     });
@@ -99,10 +114,14 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const email = await resolveRequestUserEmail(request);
+  if (!email) {
+    return NextResponse.json({ error: "Authentication required." }, { status: 401 });
+  }
   const id = request.nextUrl.searchParams.get("id")?.trim();
   if (!id) {
     return NextResponse.json({ error: "`id` query param is required." }, { status: 400 });
   }
-  await deleteFollowedPodcast(id);
+  await deleteFollowedPodcast(email, id);
   return NextResponse.json({ deleted: id });
 }
