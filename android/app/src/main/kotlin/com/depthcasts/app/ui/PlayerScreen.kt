@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -110,6 +111,7 @@ fun DepthcastsRootScreen(
   onReorderNextUp: (Int, Int) -> Unit,
   onSelectTab: (AppTab) -> Unit,
   onSelectLayoutMode: (PlayerLayoutMode) -> Unit,
+  onToggleTranscriptAutoScroll: () -> Unit = {},
   onTogglePlayPause: () -> Unit,
   onSkipSeconds: (Int) -> Unit,
   onSeekToMs: (Long) -> Unit,
@@ -196,6 +198,8 @@ fun DepthcastsRootScreen(
       when (state.activeTab) {
         AppTab.Player -> PlayerTabContent(
           state = state,
+          onSelectLayoutMode = onSelectLayoutMode,
+          onToggleTranscriptAutoScroll = onToggleTranscriptAutoScroll,
           onTogglePlayPause = onTogglePlayPause,
           onSkipSeconds = onSkipSeconds,
           onSeekToMs = onSeekToMs,
@@ -445,6 +449,8 @@ private fun TopBrandBar(
 @Composable
 private fun PlayerTabContent(
   state: DepthcastsUiState,
+  onSelectLayoutMode: (PlayerLayoutMode) -> Unit,
+  onToggleTranscriptAutoScroll: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onSkipSeconds: (Int) -> Unit,
   onSeekToMs: (Long) -> Unit,
@@ -534,6 +540,75 @@ private fun PlayerTabContent(
         )
       }
     } else {
+      // Frozen Controls Bar directly above transcript/highlights list so Highlights & Auto-scroll stay reachable
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        val isHighlights = state.layoutMode == PlayerLayoutMode.Highlights
+        Surface(
+          onClick = {
+            onSelectLayoutMode(
+              if (isHighlights) PlayerLayoutMode.Transcript else PlayerLayoutMode.Highlights,
+            )
+          },
+          color = if (isHighlights) AccentCyan.copy(alpha = 0.2f) else ObsidianCard,
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(1.dp, if (isHighlights) AccentCyan else ObsidianBorder),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.AutoAwesome,
+              contentDescription = null,
+              tint = AccentCyan,
+              modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+              text = if (isHighlights) "Full Transcript" else "Show Highlights",
+              color = if (isHighlights) TextPrimary else TextSecondary,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+
+        Surface(
+          onClick = onToggleTranscriptAutoScroll,
+          color = if (state.transcriptAutoScroll) AccentIndigo.copy(alpha = 0.28f) else ObsidianCard,
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(
+            1.dp,
+            if (state.transcriptAutoScroll) AccentIndigo else ObsidianBorder,
+          ),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.MyLocation,
+              contentDescription = null,
+              tint = if (state.transcriptAutoScroll) AccentCyan else TextMuted,
+              modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+              text = if (state.transcriptAutoScroll) "Auto-scroll On" else "Auto-scroll Off",
+              color = if (state.transcriptAutoScroll) TextPrimary else TextSecondary,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
+
       // Split, Transcript, or Highlights view — player docks to the bottom under content
       if (state.layoutMode == PlayerLayoutMode.Split) {
         Surface(
@@ -607,8 +682,13 @@ private fun PlayerTabContent(
       val activeIndex = displayedSegments.indexOfLast { it.startMs <= state.positionMs }
         .coerceAtLeast(0)
 
-      LaunchedEffect(activeIndex, state.isPlaying) {
-        if (state.isPlaying && displayedSegments.isNotEmpty() && state.layoutMode != PlayerLayoutMode.Highlights) {
+      LaunchedEffect(activeIndex, state.isPlaying, state.transcriptAutoScroll) {
+        if (
+          state.transcriptAutoScroll &&
+          state.isPlaying &&
+          displayedSegments.isNotEmpty() &&
+          state.layoutMode != PlayerLayoutMode.Highlights
+        ) {
           listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
         }
       }

@@ -47,6 +47,7 @@ data class DepthcastsUiState(
   val selectedEpisode: EpisodeRecord? = null,
   val activeTab: AppTab = AppTab.Player,
   val layoutMode: PlayerLayoutMode = PlayerLayoutMode.Artwork,
+  val transcriptAutoScroll: Boolean = false,
   val highlightsEnabled: Boolean = true,
   val isPlaying: Boolean = false,
   val positionMs: Long = 0L,
@@ -71,6 +72,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   private val _uiState = MutableStateFlow(
     DepthcastsUiState(
+      transcriptAutoScroll = prefs.getBoolean("transcript_auto_scroll", false),
       handsFreeInvokerEnabled = prefs.getBoolean("hands_free_invoker_enabled", false),
       handsFreeStatus = if (prefs.getBoolean("hands_free_invoker_enabled", false)) {
         "Standby (starts when playing)"
@@ -243,6 +245,10 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
           val mergedQueue = preserved + list.filter { it.id !in preservedIds }
 
           val restoredPosMs = nextSelected?.let { cloudProgressByEpisode[it.id]?.positionMs } ?: 0L
+          val cloudAutoScroll = playbackState?.transcriptAutoScroll
+          if (cloudAutoScroll != null) {
+            prefs.edit().putBoolean("transcript_auto_scroll", cloudAutoScroll).apply()
+          }
 
           _uiState.update {
             it.copy(
@@ -250,6 +256,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               episodes = list,
               nextUpQueue = mergedQueue,
               playedEpisodeIds = playbackState?.playedEpisodeIds?.toSet() ?: it.playedEpisodeIds,
+              transcriptAutoScroll = cloudAutoScroll ?: it.transcriptAutoScroll,
               selectedEpisode = nextSelected,
               positionMs = if (current == null) restoredPosMs else it.positionMs,
             )
@@ -470,6 +477,15 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   fun setLayoutMode(mode: PlayerLayoutMode) {
     _uiState.update { it.copy(layoutMode = mode) }
+  }
+
+  fun toggleTranscriptAutoScroll() {
+    val next = !_uiState.value.transcriptAutoScroll
+    prefs.edit().putBoolean("transcript_auto_scroll", next).apply()
+    _uiState.update { it.copy(transcriptAutoScroll = next) }
+    viewModelScope.launch {
+      runCatching { api.savePlaybackState(PlaybackUpdateRequest(transcriptAutoScroll = next)) }
+    }
   }
 
   fun toggleHighlights() {

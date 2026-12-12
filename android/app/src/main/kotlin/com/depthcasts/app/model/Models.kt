@@ -83,6 +83,7 @@ data class UserPlaybackState(
   val lastEpisodeId: String? = null,
   val nextUpOrder: List<String>? = null,
   val playedEpisodeIds: List<String> = emptyList(),
+  val transcriptAutoScroll: Boolean? = null,
   val progressByEpisode: Map<String, EpisodePlaybackProgress> = emptyMap(),
   val updatedAt: String = "",
 )
@@ -102,6 +103,7 @@ data class PlaybackUpdateRequest(
   val completed: Boolean? = null,
   val lastEpisodeId: String? = null,
   val nextUpOrder: List<String>? = null,
+  val transcriptAutoScroll: Boolean? = null,
 )
 
 enum class PlayerLayoutMode(val label: String) {

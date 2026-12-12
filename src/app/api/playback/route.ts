@@ -41,6 +41,7 @@ export async function PUT(request: NextRequest) {
       completed?: boolean;
       addListeningSec?: number;
       incrementUnpackCount?: boolean;
+      transcriptAutoScroll?: boolean;
     };
     const state = await updateUserPlaybackState(email, body);
     return NextResponse.json({ email, state });

@@ -85,3 +85,11 @@ Build a lightweight, mobile-first Progressive Web App (PWA) for listening to pod
 ## Changelist 1.9
 - dont show the transcript on the player page by default.  I want it to be clean. Have a "View" dropdown button that allows the user to choose between "Artwork", "Transcript", "Highlights", and split which gives the user the option to view the artwork and transcription side by side.  Artwork should be the default.  It should show the artwork and the play controls with the skip forward and skip back buttons, the play pause button, and the mark as played button.  The player is centered on the page.  When the user clicks on "Transcript" it shows the transcript of the current episode.  The player moves to the bottom of the screen and slides under the transcript.  When the user clicks on "Highlights" it shows the highlights of the current episode.  The player moves to the bottom of the screen and slides under the highlights. 
 - The player page must not have "Up next" on it.  This is a distraction.  The up next page is available from the navigation menu.  We should add a "cast" icon to the bottom bar, next to the search icon.  When clicked it allows you to cast what is playing to a cast enabled device on the network.
+
+
+
+
+## Changelist 2.0
+- When in transcript mode, ensure the default on the transcript is not autoscroll.  Persist the users settings. If they turn on out-scroll then persist it, but if they do not turn on autoscroll do not default it on.
+
+- when transcript is on and autoscroll is on, the button to trun autoscroll off, must always be available without having to scroll to the start of the transcript. Freeze the view dropdown, show highlights, and autoscroll buttons.

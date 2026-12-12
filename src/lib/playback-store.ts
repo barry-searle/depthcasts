@@ -41,6 +41,7 @@ export interface UserPlaybackState {
   playedEpisodeIds?: string[];
   totalListeningSec?: number;
   unpackCount?: number;
+  transcriptAutoScroll?: boolean;
   progressByEpisode: Record<string, EpisodePlaybackProgress>;
   updatedAt: string;
 }
@@ -82,6 +83,8 @@ export async function getUserPlaybackState(email: string): Promise<UserPlaybackS
         typeof data?.unpackCount === "number" && Number.isFinite(data.unpackCount)
           ? data.unpackCount
           : 0,
+      transcriptAutoScroll:
+        typeof data?.transcriptAutoScroll === "boolean" ? data.transcriptAutoScroll : undefined,
       progressByEpisode:
         data?.progressByEpisode && typeof data.progressByEpisode === "object"
           ? data.progressByEpisode
@@ -116,6 +119,7 @@ export async function updateUserPlaybackState(
     completed?: boolean;
     addListeningSec?: number;
     incrementUnpackCount?: boolean;
+    transcriptAutoScroll?: boolean;
   }
 ): Promise<UserPlaybackState> {
   const ref = playbackDocRef(email);
@@ -163,6 +167,11 @@ export async function updateUserPlaybackState(
     playedEpisodeIds: Array.from(playedSet),
     totalListeningSec: (current.totalListeningSec || 0) + addedSec,
     unpackCount: (current.unpackCount || 0) + (patch.incrementUnpackCount ? 1 : 0),
+    ...(typeof patch.transcriptAutoScroll === "boolean"
+      ? { transcriptAutoScroll: patch.transcriptAutoScroll }
+      : typeof current.transcriptAutoScroll === "boolean"
+        ? { transcriptAutoScroll: current.transcriptAutoScroll }
+        : {}),
     progressByEpisode: nextProgress,
     updatedAt: now,
   };

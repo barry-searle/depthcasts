@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
           onReorderNextUp = { from, to -> viewModel.reorderNextUp(from, to) },
           onSelectTab = { viewModel.setTab(it) },
           onSelectLayoutMode = { viewModel.setLayoutMode(it) },
+          onToggleTranscriptAutoScroll = { viewModel.toggleTranscriptAutoScroll() },
           onTogglePlayPause = { viewModel.togglePlayPause() },
           onSkipSeconds = { viewModel.skipSeconds(it) },
           onSeekToMs = { viewModel.seekToMs(it) },

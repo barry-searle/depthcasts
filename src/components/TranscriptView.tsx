@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { LocateFixed, AlertTriangle, MessageSquareQuote, RefreshCw, Loader2, Sparkles } from "lucide-react";
 import { EpisodeRecord, TranscriptSegment } from "@/lib/types";
 import { formatTimeMs } from "@/lib/time";
+import { loadTranscriptAutoScroll, saveTranscriptAutoScroll } from "@/lib/transcript-prefs";
 import type { SentimentMatch } from "@/app/api/sentiment/route";
 import type { InsightHighlight } from "@/app/api/highlights/route";
 
@@ -12,6 +13,9 @@ interface TranscriptViewProps {
   currentTimeMs: number;
   seekTrigger?: number;
   viewMode?: "transcript" | "highlights";
+  autoFollow?: boolean;
+  onToggleAutoFollow?: () => void;
+  hideTopControls?: boolean;
   sentimentData?: { subject: string; summary: string | null; matches: SentimentMatch[] };
   insightHighlights?: InsightHighlight[];
   loadingHighlights?: boolean;
@@ -26,6 +30,9 @@ export function TranscriptView({
   currentTimeMs,
   seekTrigger = 0,
   viewMode = "transcript",
+  autoFollow: controlledAutoFollow,
+  onToggleAutoFollow,
+  hideTopControls = false,
   sentimentData,
   insightHighlights = [],
   loadingHighlights = false,
@@ -34,7 +41,27 @@ export function TranscriptView({
   onPauseAndArgueAtMs,
   onEpisodeUpdated,
 }: TranscriptViewProps) {
-  const [autoFollow, setAutoFollow] = useState(true);
+  const [internalAutoFollow, setInternalAutoFollow] = useState(false);
+
+  useEffect(() => {
+    if (typeof controlledAutoFollow === "boolean") return;
+    setInternalAutoFollow(loadTranscriptAutoScroll());
+  }, [controlledAutoFollow]);
+
+  const autoFollow =
+    typeof controlledAutoFollow === "boolean" ? controlledAutoFollow : internalAutoFollow;
+
+  const handleToggleAutoFollow = () => {
+    if (onToggleAutoFollow) {
+      onToggleAutoFollow();
+      return;
+    }
+    setInternalAutoFollow((prev) => {
+      const next = !prev;
+      saveTranscriptAutoScroll(next);
+      return next;
+    });
+  };
   const [pollingHappyScribe, setPollingHappyScribe] = useState(false);
   const [pollStatusText, setPollStatusText] = useState<string | null>(null);
   const [transcribingWhisper, setTranscribingWhisper] = useState(false);
@@ -70,15 +97,15 @@ export function TranscriptView({
     }
   }, [activeIndex, autoFollow]);
 
-  // Whenever the user explicitly skips forward/backward or seeks, always snap to the highlighted segment
+  // Only snap to the highlighted segment on seek when Auto-scroll is explicitly turned on
   useEffect(() => {
-    if (seekTrigger > 0 && activeRef.current) {
+    if (autoFollow && seekTrigger > 0 && activeRef.current) {
       activeRef.current.scrollIntoView({
         behavior: "smooth",
         block: "center",
       });
     }
-  }, [seekTrigger, activeIndex]);
+  }, [seekTrigger, activeIndex, autoFollow]);
 
   async function handlePollHappyScribe() {
     setPollingHappyScribe(true);
@@ -372,41 +399,43 @@ export function TranscriptView({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {onToggleViewMode && (
+        {!hideTopControls && (
+          <div className="flex flex-wrap items-center gap-2">
+            {onToggleViewMode && (
+              <button
+                type="button"
+                onClick={() =>
+                  onToggleViewMode(viewMode === "highlights" ? "transcript" : "highlights")
+                }
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                  viewMode === "highlights"
+                    ? "border-sky-400/60 bg-sky-500/20 text-sky-200"
+                    : "border-white/15 bg-white/5 text-slate-200 hover:border-sky-400/50 hover:text-white"
+                }`}
+              >
+                {loadingHighlights ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5 text-sky-300" />
+                )}
+                {viewMode === "highlights" ? "Show Full Transcript" : "Show Highlights"}
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() =>
-                onToggleViewMode(viewMode === "highlights" ? "transcript" : "highlights")
-              }
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                viewMode === "highlights"
-                  ? "border-sky-400/60 bg-sky-500/20 text-sky-200"
-                  : "border-white/15 bg-white/5 text-slate-200 hover:border-sky-400/50 hover:text-white"
+              onClick={handleToggleAutoFollow}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
+                autoFollow
+                  ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
+                  : "border-white/10 bg-white/5 text-slate-400 hover:text-white"
               }`}
             >
-              {loadingHighlights ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5 text-sky-300" />
-              )}
-              {viewMode === "highlights" ? "Show Full Transcript" : "Show Highlights"}
+              <LocateFixed className="h-3.5 w-3.5" />
+              {autoFollow ? "Auto-scroll On" : "Auto-scroll Off"}
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setAutoFollow((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${
-              autoFollow
-                ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                : "border-white/10 bg-white/5 text-slate-400 hover:text-white"
-            }`}
-          >
-            <LocateFixed className="h-3.5 w-3.5" />
-            {autoFollow ? "Auto-scroll On" : "Auto-scroll Off"}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {viewMode === "highlights" && loadingHighlights && visibleItems.length === 0 ? (
