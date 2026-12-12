@@ -74,6 +74,7 @@ data class EpisodePlaybackProgress(
   val positionMs: Long = 0L,
   val durationMs: Long? = null,
   val playbackRate: Float? = null,
+  val completed: Boolean? = null,
   val updatedAt: String = "",
 )
 
@@ -81,6 +82,7 @@ data class EpisodePlaybackProgress(
 data class UserPlaybackState(
   val lastEpisodeId: String? = null,
   val nextUpOrder: List<String>? = null,
+  val playedEpisodeIds: List<String> = emptyList(),
   val progressByEpisode: Map<String, EpisodePlaybackProgress> = emptyMap(),
   val updatedAt: String = "",
 )
@@ -97,6 +99,7 @@ data class PlaybackUpdateRequest(
   val positionMs: Long? = null,
   val durationMs: Long? = null,
   val playbackRate: Float? = null,
+  val completed: Boolean? = null,
   val lastEpisodeId: String? = null,
   val nextUpOrder: List<String>? = null,
 )

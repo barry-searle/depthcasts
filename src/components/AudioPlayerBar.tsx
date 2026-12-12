@@ -8,6 +8,7 @@ import {
   RotateCw,
   Sparkles,
   Gauge,
+  CheckCheck,
 } from "lucide-react";
 import { EpisodeRecord } from "@/lib/types";
 import { formatTimeMs } from "@/lib/time";
@@ -22,6 +23,8 @@ interface AudioPlayerBarProps {
   onSkipSeconds: (deltaSec: number) => void;
   onSeekToMs: (ms: number) => void;
   onCycleSpeed: () => void;
+  onMarkAsPlayed: () => void;
+  isPlayed?: boolean;
   onPauseAndArgue: () => void;
 }
 
@@ -35,6 +38,8 @@ export function AudioPlayerBar({
   onSkipSeconds,
   onSeekToMs,
   onCycleSpeed,
+  onMarkAsPlayed,
+  isPlayed = false,
   onPauseAndArgue,
 }: AudioPlayerBarProps) {
   const safeDuration = Math.max(durationMs, 1000);
@@ -119,6 +124,20 @@ export function AudioPlayerBar({
             >
               <RotateCw className="h-5 w-5" />
               <span className="absolute text-[9px] font-bold">15</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onMarkAsPlayed}
+              title={isPlayed ? "Marked as played" : "Mark as played"}
+              aria-label={isPlayed ? "Marked as played" : "Mark as played"}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl border transition active:scale-95 ${
+                isPlayed
+                  ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-300"
+                  : "border-white/10 bg-white/5 text-slate-300 hover:border-emerald-400/40 hover:bg-emerald-500/15 hover:text-emerald-200"
+              }`}
+            >
+              <CheckCheck className="h-4 w-4" />
             </button>
           </div>
 

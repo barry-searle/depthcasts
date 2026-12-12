@@ -41,6 +41,7 @@ data class DepthcastsUiState(
   val isLoadingEpisodes: Boolean = false,
   val episodes: List<EpisodeRecord> = emptyList(),
   val nextUpQueue: List<EpisodeRecord> = emptyList(),
+  val playedEpisodeIds: Set<String> = emptySet(),
   val transcribingEpisodeId: String? = null,
   val transcribeProgressPct: Int = 0,
   val selectedEpisode: EpisodeRecord? = null,
@@ -248,6 +249,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               isLoadingEpisodes = false,
               episodes = list,
               nextUpQueue = mergedQueue,
+              playedEpisodeIds = playbackState?.playedEpisodeIds?.toSet() ?: it.playedEpisodeIds,
               selectedEpisode = nextSelected,
               positionMs = if (current == null) restoredPosMs else it.positionMs,
             )
@@ -391,6 +393,46 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     )
     viewModelScope.launch {
       runCatching { api.savePlaybackState(req) }
+    }
+  }
+
+  fun markCurrentEpisodeAsPlayed() {
+    val state = _uiState.value
+    val ep = state.selectedEpisode ?: return
+    mediaController?.pause()
+
+    val currentIdx = state.nextUpQueue.indexOfFirst { it.id == ep.id }
+    val remaining = state.nextUpQueue.filter { it.id != ep.id }
+    val nextEp = if (currentIdx >= 0) {
+      remaining.getOrNull(currentIdx) ?: remaining.firstOrNull()
+    } else {
+      remaining.firstOrNull()
+    }
+
+    _uiState.update {
+      it.copy(
+        isPlaying = false,
+        playedEpisodeIds = it.playedEpisodeIds + ep.id,
+        nextUpQueue = remaining,
+      )
+    }
+
+    val finalDur = state.durationMs.takeIf { it > 0 }
+      ?: ((ep.durationSec ?: 0.0) * 1000.0).toLong()
+    val req = PlaybackUpdateRequest(
+      episodeId = ep.id,
+      positionMs = finalDur,
+      durationMs = finalDur,
+      completed = true,
+      lastEpisodeId = nextEp?.id ?: ep.id,
+      nextUpOrder = remaining.map { it.id },
+    )
+    viewModelScope.launch {
+      runCatching { api.savePlaybackState(req) }
+    }
+
+    if (nextEp != null) {
+      selectEpisode(nextEp, autoPlay = false)
     }
   }
 

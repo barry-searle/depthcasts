@@ -35,6 +35,7 @@ export async function PUT(request: NextRequest) {
       positionMs?: number;
       durationMs?: number;
       playbackRate?: number;
+      completed?: boolean;
       lastEpisodeId?: string;
       nextUpOrder?: string[];
       nextUpItems?: Array<{

@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
           onSkipSeconds = { viewModel.skipSeconds(it) },
           onSeekToMs = { viewModel.seekToMs(it) },
           onCycleSpeed = { viewModel.cyclePlaybackSpeed() },
+          onMarkAsPlayed = { viewModel.markCurrentEpisodeAsPlayed() },
           onOpenUnpack = { viewModel.openUnpack(it) },
           onCloseUnpack = { resume -> viewModel.closeUnpack(resume) },
           onToggleAutoSpeak = { viewModel.toggleAutoSpeak() },

@@ -34,6 +34,7 @@ vi.mock("@/lib/playback-store", () => {
     lastEpisodeId: "ep-1",
     nextUpOrder: ["ep-1", "ep-2"],
     nextUpItems: [],
+    playedEpisodeIds: [] as string[],
     progressByEpisode: {
       "ep-1": { episodeId: "ep-1", positionMs: 42_000, updatedAt: "2026-12-10T00:00:00.000Z" },
     },
@@ -42,10 +43,14 @@ vi.mock("@/lib/playback-store", () => {
   return {
     getUserPlaybackState: vi.fn(async () => memoryState),
     updateUserPlaybackState: vi.fn(async (_email: string, patch: Record<string, unknown>) => {
+      const played = new Set(memoryState.playedEpisodeIds);
+      if (patch.episodeId && patch.completed === true) played.add(String(patch.episodeId));
+      if (patch.episodeId && patch.completed === false) played.delete(String(patch.episodeId));
       memoryState = {
         ...memoryState,
         ...(patch.lastEpisodeId ? { lastEpisodeId: String(patch.lastEpisodeId) } : {}),
         ...(Array.isArray(patch.nextUpOrder) ? { nextUpOrder: patch.nextUpOrder as string[] } : {}),
+        playedEpisodeIds: Array.from(played),
         ...(patch.episodeId && typeof patch.positionMs === "number"
           ? {
               progressByEpisode: {
@@ -53,6 +58,7 @@ vi.mock("@/lib/playback-store", () => {
                 [String(patch.episodeId)]: {
                   episodeId: String(patch.episodeId),
                   positionMs: patch.positionMs,
+                  ...(typeof patch.completed === "boolean" ? { completed: patch.completed } : {}),
                   updatedAt: new Date().toISOString(),
                 },
               },
@@ -161,5 +167,27 @@ describe("API integration routes", () => {
     expect(data.state.lastEpisodeId).toBe("ep-2");
     expect(data.state.nextUpOrder).toEqual(["ep-2", "ep-1"]);
     expect(data.state.progressByEpisode["ep-2"].positionMs).toBe(95_000);
+  });
+
+  it("PUT /api/playback persists completed=true and playedEpisodeIds when marked as played", async () => {
+    const token = createSignedSessionToken("barry.searle@gmail.com", "Barry", "admin");
+    const putReq = new NextRequest("https://depthcasts.com/api/playback", {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        episodeId: "ep-2",
+        positionMs: 180_000,
+        completed: true,
+        nextUpOrder: ["ep-1"],
+      }),
+    });
+    const putRes = await putPlayback(putReq);
+    expect(putRes.status).toBe(200);
+    const data = await putRes.json();
+    expect(data.state.playedEpisodeIds).toContain("ep-2");
+    expect(data.state.nextUpOrder).toEqual(["ep-1"]);
   });
 });

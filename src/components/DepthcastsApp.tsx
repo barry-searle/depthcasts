@@ -101,6 +101,7 @@ export function DepthcastsApp({
   const isProcessingQueueRef = useRef(false);
   const activeTranscribeAbortRef = useRef<{ episodeId: string; controller: AbortController } | null>(null);
   const cloudProgressRef = useRef<Record<string, { positionMs: number; updatedAt?: string }>>({});
+  const [playedEpisodeIds, setPlayedEpisodeIds] = useState<Set<string>>(new Set());
   const lastCloudSyncAtRef = useRef<number>(0);
 
   const syncPlaybackToCloud = useCallback(
@@ -110,6 +111,7 @@ export function DepthcastsApp({
         positionMs?: number;
         durationMs?: number;
         playbackRate?: number;
+        completed?: boolean;
         lastEpisodeId?: string;
         nextUpOrder?: string[];
         nextUpItems?: Array<{
@@ -271,6 +273,7 @@ export function DepthcastsApp({
           state?: {
             lastEpisodeId?: string;
             nextUpOrder?: string[];
+            playedEpisodeIds?: string[];
             nextUpItems?: Array<{
               id: string;
               guid?: string;
@@ -288,6 +291,9 @@ export function DepthcastsApp({
 
         const prog = data.state.progressByEpisode || {};
         cloudProgressRef.current = prog;
+        if (Array.isArray(data.state.playedEpisodeIds)) {
+          setPlayedEpisodeIds(new Set(data.state.playedEpisodeIds));
+        }
 
         // Hydrate any queued episode stubs from Firestore so cross-device queues never lose items
         const stubById = new Map((data.state.nextUpItems || []).map((s) => [s.id, s]));
@@ -874,6 +880,53 @@ export function DepthcastsApp({
       return next;
     });
   }, [buildNextUpSyncPayload, syncPlaybackToCloud]);
+
+  const handleMarkAsPlayed = useCallback(() => {
+    const epId = activeEpisode.id;
+    const finalDur = durationMs || Math.round((activeEpisode.durationSec || 0) * 1000);
+
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    setIsPlaying(false);
+
+    setPlayedEpisodeIds((prev) => {
+      const next = new Set(prev);
+      next.add(epId);
+      return next;
+    });
+
+    const currentIdx = queue.findIndex((q) => q.episodeId === epId);
+    const remainingQueue = queue.filter((q) => q.episodeId !== epId);
+    const nextItem =
+      currentIdx >= 0
+        ? remainingQueue[currentIdx] || remainingQueue[0]
+        : remainingQueue[0];
+
+    setQueue(remainingQueue);
+    const queueSync = buildNextUpSyncPayload(remainingQueue);
+
+    const nextEp = nextItem
+      ? episodesRef.current.find((e) => e.id === nextItem.episodeId)
+      : undefined;
+
+    syncPlaybackToCloud(
+      {
+        episodeId: epId,
+        positionMs: finalDur,
+        durationMs: finalDur,
+        completed: true,
+        lastEpisodeId: nextEp?.id || epId,
+        ...queueSync,
+      },
+      true
+    );
+
+    if (nextEp) {
+      setActiveEpisode(nextEp);
+      setCurrentTimeMs(0);
+    }
+  }, [activeEpisode.durationSec, activeEpisode.id, buildNextUpSyncPayload, durationMs, queue, syncPlaybackToCloud]);
 
   const handleEpisodeEnded = useCallback(() => {
     setIsPlaying(false);
@@ -1845,6 +1898,8 @@ export function DepthcastsApp({
         onSkipSeconds={skipSeconds}
         onSeekToMs={seekToMs}
         onCycleSpeed={cycleSpeed}
+        onMarkAsPlayed={handleMarkAsPlayed}
+        isPlayed={playedEpisodeIds.has(activeEpisode.id)}
         onPauseAndArgue={() => handlePauseAndArgue()}
       />
 

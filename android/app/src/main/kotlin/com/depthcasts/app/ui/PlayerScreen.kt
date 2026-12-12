@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -109,6 +110,7 @@ fun DepthcastsRootScreen(
   onSkipSeconds: (Int) -> Unit,
   onSeekToMs: (Long) -> Unit,
   onCycleSpeed: () -> Unit,
+  onMarkAsPlayed: () -> Unit,
   onOpenUnpack: (Long?) -> Unit,
   onCloseUnpack: (Boolean) -> Unit,
   onToggleAutoSpeak: () -> Unit,
@@ -178,6 +180,7 @@ fun DepthcastsRootScreen(
           onSkipSeconds = onSkipSeconds,
           onSeekToMs = onSeekToMs,
           onCycleSpeed = onCycleSpeed,
+          onMarkAsPlayed = onMarkAsPlayed,
           onOpenUnpack = onOpenUnpack,
           modifier = Modifier.weight(1f),
         )
@@ -404,6 +407,7 @@ private fun PlayerTabContent(
   onSkipSeconds: (Int) -> Unit,
   onSeekToMs: (Long) -> Unit,
   onCycleSpeed: () -> Unit,
+  onMarkAsPlayed: () -> Unit,
   onOpenUnpack: (Long?) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -519,14 +523,16 @@ private fun PlayerTabContent(
         Spacer(Modifier.weight(1f))
       }
 
-      // Docked transport bar + Unpack CTA
+      // Docked transport bar + Mark as Played + Unpack CTA
       TransportControlsBar(
         positionMs = state.positionMs,
         durationMs = state.durationMs,
         isPlaying = state.isPlaying,
+        isPlayed = episode.id in state.playedEpisodeIds,
         onTogglePlayPause = onTogglePlayPause,
         onSkipSeconds = onSkipSeconds,
         onSeekToMs = onSeekToMs,
+        onMarkAsPlayed = onMarkAsPlayed,
         onOpenUnpack = { onOpenUnpack(null) },
       )
     }
@@ -611,9 +617,11 @@ private fun TransportControlsBar(
   positionMs: Long,
   durationMs: Long,
   isPlaying: Boolean,
+  isPlayed: Boolean,
   onTogglePlayPause: () -> Unit,
   onSkipSeconds: (Int) -> Unit,
   onSeekToMs: (Long) -> Unit,
+  onMarkAsPlayed: () -> Unit,
   onOpenUnpack: () -> Unit,
 ) {
   Surface(
@@ -674,6 +682,25 @@ private fun TransportControlsBar(
           Spacer(Modifier.width(4.dp))
           IconButton(onClick = { onSkipSeconds(15) }) {
             Icon(Icons.Rounded.Forward10, contentDescription = "Forward 15s", tint = TextPrimary)
+          }
+          Spacer(Modifier.width(4.dp))
+          Surface(
+            onClick = onMarkAsPlayed,
+            color = if (isPlayed) AccentCyan.copy(alpha = 0.2f) else ObsidianCard,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, if (isPlayed) AccentCyan else ObsidianBorder),
+          ) {
+            Box(
+              modifier = Modifier.size(38.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.DoneAll,
+                contentDescription = "Mark as played",
+                tint = if (isPlayed) AccentCyan else TextSecondary,
+                modifier = Modifier.size(18.dp),
+              )
+            }
           }
         }
 
@@ -1254,6 +1281,7 @@ private fun DepthcastsPlayerPreview() {
       onSkipSeconds = {},
       onSeekToMs = {},
       onCycleSpeed = {},
+      onMarkAsPlayed = {},
       onOpenUnpack = {},
       onCloseUnpack = {},
       onToggleAutoSpeak = {},
