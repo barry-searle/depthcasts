@@ -21,11 +21,14 @@ import {
   LayoutGrid,
   User,
   SlidersHorizontal,
+  Cast,
+  Eye,
 } from "lucide-react";
 import { ArgueMessage, EpisodeRecord, TranscriptSegment } from "@/lib/types";
 import type { SentimentMatch } from "@/app/api/sentiment/route";
 import type { InsightHighlight } from "@/app/api/highlights/route";
 import type { FollowedPodcast } from "@/lib/following-store";
+import { useCast } from "@/lib/use-cast";
 import { EpisodeLoader } from "./EpisodeLoader";
 import { DiscoverView } from "./DiscoverView";
 import { FollowingView } from "./FollowingView";
@@ -54,7 +57,7 @@ export type AppTab =
   | "library"
   | "settings";
 
-type PlayerLayout = "split" | "artwork" | "transcript";
+type PlayerLayout = "artwork" | "transcript" | "highlights" | "split";
 
 interface DepthcastsAppProps {
   initialEpisodes: EpisodeRecord[];
@@ -81,7 +84,7 @@ export function DepthcastsApp({
   const [activeEpisode, setActiveEpisode] = useState<EpisodeRecord>(defaultEpisode);
   const [activeTab, setActiveTab] = useState<AppTab>(initialTab);
   const [playerLayout, setPlayerLayout] = useState<PlayerLayout>("artwork");
-  const [showPlayerQueue, setShowPlayerQueue] = useState(true);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
@@ -231,9 +234,17 @@ export function DepthcastsApp({
       if (SPEED_STEPS.includes(savedSpeed)) {
         setPlaybackRate(savedSpeed);
       }
-      const savedLayout = localStorage.getItem("depthcasts:player-layout-v2") as PlayerLayout | null;
-      if (savedLayout === "split" || savedLayout === "artwork" || savedLayout === "transcript") {
+      const savedLayout = localStorage.getItem("depthcasts:player-view-v3") as PlayerLayout | null;
+      if (
+        savedLayout === "artwork" ||
+        savedLayout === "transcript" ||
+        savedLayout === "highlights" ||
+        savedLayout === "split"
+      ) {
         setPlayerLayout(savedLayout);
+        if (savedLayout === "highlights") {
+          setTranscriptViewMode("highlights");
+        }
       }
     } catch {
       // ignore storage errors
@@ -243,12 +254,44 @@ export function DepthcastsApp({
 
   const updatePlayerLayout = (next: PlayerLayout) => {
     setPlayerLayout(next);
+    setViewMenuOpen(false);
+    if (next === "highlights") {
+      handleToggleTranscriptViewMode("highlights");
+    } else if (next === "transcript" || next === "split") {
+      setTranscriptViewMode("transcript");
+    }
     try {
-      localStorage.setItem("depthcasts:player-layout-v2", next);
+      localStorage.setItem("depthcasts:player-view-v3", next);
     } catch {
       // ignore
     }
   };
+
+  const pauseLocalAudio = useCallback(() => {
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+    }
+    setIsPlaying(false);
+  }, []);
+
+  const { isCasting, castDeviceName, castBanner, requestCast, stopCasting } = useCast({
+    audioRef,
+    activeEpisode,
+    currentTimeMs,
+    isPlaying,
+    onPauseLocalAudio: pauseLocalAudio,
+  });
+
+  // When switching episodes while already in Highlights view, fetch highlights for the new episode
+  useEffect(() => {
+    if (
+      playerLayout === "highlights" &&
+      activeEpisode.segments.length > 0 &&
+      !highlightsByEpisode[activeEpisode.id]
+    ) {
+      handleToggleTranscriptViewMode("highlights");
+    }
+  }, [activeEpisode.id, activeEpisode.segments.length, handleToggleTranscriptViewMode, highlightsByEpisode, playerLayout]);
 
   // Capture PWA beforeinstallprompt event
   useEffect(() => {
@@ -1467,28 +1510,52 @@ export function DepthcastsApp({
 
               <nav className="relative flex items-center gap-1 rounded-2xl border border-white/10 bg-white/5 p-1">
                 {navItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    title={item.label}
-                    aria-label={item.label}
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setAdvancedMenuOpen(false);
-                    }}
-                    className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition ${
-                      activeTab === item.id
-                        ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/30"
-                        : "text-slate-400 hover:bg-white/10 hover:text-white"
-                    }`}
-                  >
-                    {item.icon}
-                    {item.badge !== undefined && (
-                      <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-bold text-slate-950">
-                        {item.badge}
-                      </span>
+                  <React.Fragment key={item.id}>
+                    <button
+                      type="button"
+                      title={item.label}
+                      aria-label={item.label}
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setAdvancedMenuOpen(false);
+                        setViewMenuOpen(false);
+                      }}
+                      className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition ${
+                        activeTab === item.id
+                          ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/30"
+                          : "text-slate-400 hover:bg-white/10 hover:text-white"
+                      }`}
+                    >
+                      {item.icon}
+                      {item.badge !== undefined && (
+                        <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-bold text-slate-950">
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                    {item.id === "search" && (
+                      <button
+                        type="button"
+                        title={
+                          isCasting && castDeviceName
+                            ? `Casting to ${castDeviceName} (click to disconnect)`
+                            : "Cast to device on network"
+                        }
+                        aria-label={isCasting ? "Disconnect Cast" : "Cast to device"}
+                        onClick={() => (isCasting ? stopCasting() : requestCast())}
+                        className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition ${
+                          isCasting
+                            ? "bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50"
+                            : "text-slate-400 hover:bg-white/10 hover:text-white"
+                        }`}
+                      >
+                        <Cast className="h-4 w-4" />
+                        {isCasting && (
+                          <span className="absolute top-1.5 right-1.5 h-2 w-2 animate-pulse rounded-full bg-cyan-300" />
+                        )}
+                      </button>
                     )}
-                  </button>
+                  </React.Fragment>
                 ))}
 
                 {/* Advanced square icon dropdown: Sentiment, Feeds & Samples, Voice & Settings */}
@@ -1619,184 +1686,128 @@ export function DepthcastsApp({
             isEpisodeInQueue={isEpisodeInQueue}
           />
         ) : (
-          <div className="space-y-5">
-            {/* Player Layout Switcher Bar */}
+          <div className="space-y-4">
+            {/* Clean Player Top Bar: Status badges + single "View" dropdown */}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {cloudLookupBanner && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-200">
                     <Cloud className="h-3.5 w-3.5" />
                     {cloudLookupBanner}
                   </span>
                 )}
+                {(isCasting || castBanner) && (
+                  <span className="inline-flex items-center gap-2 rounded-full border border-cyan-400/35 bg-cyan-500/10 px-3 py-1 text-[11px] font-medium text-cyan-200">
+                    <Cast className="h-3.5 w-3.5" />
+                    <span>
+                      {castBanner ||
+                        (castDeviceName ? `Casting to ${castDeviceName}` : "Casting active")}
+                    </span>
+                    {isCasting && (
+                      <button
+                        type="button"
+                        onClick={stopCasting}
+                        className="ml-1 rounded-full bg-cyan-400/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-100 hover:bg-cyan-400/30"
+                      >
+                        Disconnect
+                      </button>
+                    )}
+                  </span>
+                )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {queue.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowPlayerQueue((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                      showPlayerQueue
-                        ? "border-indigo-400/50 bg-indigo-500/20 text-indigo-100"
-                        : "border-white/10 bg-white/5 text-slate-300 hover:text-white"
+              {/* Single "View" Dropdown Button: Artwork (default) | Transcript | Highlights | Split */}
+              <div className="relative ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setViewMenuOpen((open) => !open)}
+                  aria-haspopup="menu"
+                  aria-expanded={viewMenuOpen}
+                  className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white transition hover:border-indigo-400/50 hover:bg-white/10"
+                >
+                  <Eye className="h-3.5 w-3.5 text-indigo-300" />
+                  <span>
+                    View:{" "}
+                    {playerLayout === "artwork"
+                      ? "Artwork"
+                      : playerLayout === "transcript"
+                        ? "Transcript"
+                        : playerLayout === "highlights"
+                          ? "Highlights"
+                          : "Split"}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                      viewMenuOpen ? "rotate-180" : ""
                     }`}
-                  >
-                    <ListMusic className="h-3.5 w-3.5" />
-                    Up Next ({Math.min(10, queue.length)})
-                  </button>
-                )}
+                  />
+                </button>
 
-                {activeEpisode.segments.length > 0 && (
-                  <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleTranscriptViewMode("transcript")}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                        transcriptViewMode === "transcript"
-                          ? "bg-indigo-500 text-white"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      <FileText className="h-3.5 w-3.5" />
-                      Transcript
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (playerLayout === "artwork") {
-                          updatePlayerLayout("split");
-                        }
-                        handleToggleTranscriptViewMode("highlights");
-                      }}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                        transcriptViewMode === "highlights"
-                          ? "bg-sky-500 text-white"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Show Highlights
-                    </button>
+                {viewMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 z-40 mt-2 w-52 rounded-2xl border border-white/15 bg-[#121622] p-1.5 shadow-2xl"
+                  >
+                    {(
+                      [
+                        {
+                          id: "artwork",
+                          label: "Artwork",
+                          desc: "Centered artwork & controls",
+                          icon: <ImageIcon className="h-4 w-4" />,
+                        },
+                        {
+                          id: "transcript",
+                          label: "Transcript",
+                          desc: "Full synced transcript",
+                          icon: <FileText className="h-4 w-4" />,
+                        },
+                        {
+                          id: "highlights",
+                          label: "Highlights",
+                          desc: "Key episode moments",
+                          icon: <Sparkles className="h-4 w-4" />,
+                        },
+                        {
+                          id: "split",
+                          label: "Split",
+                          desc: "Artwork & transcript side by side",
+                          icon: <Columns2 className="h-4 w-4" />,
+                        },
+                      ] as const
+                    ).map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => updatePlayerLayout(option.id)}
+                        className={`flex w-full items-start gap-2.5 rounded-xl px-3 py-2 text-left transition ${
+                          playerLayout === option.id
+                            ? "bg-indigo-500/25 text-white"
+                            : "text-slate-300 hover:bg-white/10 hover:text-white"
+                        }`}
+                      >
+                        <span className="mt-0.5 shrink-0 text-indigo-300">{option.icon}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold">{option.label}</span>
+                          <span className="block text-[10px] text-slate-400">{option.desc}</span>
+                        </span>
+                      </button>
+                    ))}
                   </div>
                 )}
-
-                <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
-                  {(
-                    [
-                      { id: "split", label: "Split", icon: <Columns2 className="h-3.5 w-3.5" /> },
-                      { id: "artwork", label: "Artwork", icon: <ImageIcon className="h-3.5 w-3.5" /> },
-                      { id: "transcript", label: "Transcript", icon: <FileText className="h-3.5 w-3.5" /> },
-                    ] as const
-                  ).map((mode) => (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => updatePlayerLayout(mode.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                        playerLayout === mode.id
-                          ? "bg-white/15 text-white"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      {mode.icon}
-                      {mode.label}
-                    </button>
-                  ))}
-                </div>
               </div>
             </div>
 
-            {/* Top 10 Up Next Quick-Play Drawer on Player Page */}
-            {showPlayerQueue && queue.length > 0 && (
-              <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
-                <div className="mb-2.5 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <ListMusic className="h-4 w-4 text-indigo-400" />
-                    <h3 className="text-xs font-semibold tracking-wider text-slate-200 uppercase">
-                      Up Next — Top {Math.min(10, queue.length)} in Queue
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("next-up")}
-                    className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200"
-                  >
-                    Manage queue →
-                  </button>
-                </div>
-
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {queue.slice(0, 10).map((item, idx) => {
-                    const ep = episodes.find((e) => e.id === item.episodeId);
-                    if (!ep) return null;
-                    const isCurrent = isSameEpisodeClient(ep, activeEpisode);
-                    const isReady = item.status === "ready" || ep.segments.length > 0;
-
-                    return (
-                      <button
-                        key={item.episodeId}
-                        type="button"
-                        onClick={() => handleSelectEpisode(ep)}
-                        className={`flex items-center gap-2.5 rounded-xl border p-2 text-left transition ${
-                          isCurrent
-                            ? "border-indigo-400/70 bg-indigo-500/20"
-                            : "border-white/10 bg-black/35 hover:border-indigo-400/40 hover:bg-white/[0.06]"
-                        }`}
-                      >
-                        <span className="w-4 shrink-0 text-center font-mono text-[10px] text-slate-500">
-                          {idx + 1}
-                        </span>
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={ep.artworkUrl || "/icons/icon-192.png"}
-                          alt={ep.podcastTitle}
-                          className="h-9 w-9 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-semibold text-white">{ep.title}</p>
-                          <p className="truncate text-[10px] text-slate-400">
-                            {ep.podcastTitle} ·{" "}
-                            <span
-                              className={
-                                isReady
-                                  ? "text-emerald-300"
-                                  : item.status === "transcribing"
-                                    ? "text-indigo-300"
-                                    : item.status === "error"
-                                      ? "text-rose-300"
-                                      : "text-amber-300"
-                              }
-                            >
-                              {isReady
-                                ? "Transcript Ready"
-                                : item.status === "transcribing"
-                                  ? `Transcribing ${item.progressPct}%`
-                                  : item.status === "error"
-                                    ? "Error"
-                                    : "Queued"}
-                            </span>
-                          </p>
-                        </div>
-                        <span className="shrink-0 rounded-lg bg-white/10 px-2 py-1 text-[10px] font-semibold text-indigo-200">
-                          {isCurrent ? "Playing" : "Play"}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
             {playerLayout === "artwork" ? (
-              /* Full Artwork Hero Layout */
-              <section className="flex flex-col items-center rounded-3xl border border-white/10 bg-gradient-to-b from-indigo-500/10 via-white/[0.03] to-transparent px-6 py-8 pb-40 text-center">
+              /* Clean Centered Artwork + Inline Play Controls (Default) */
+              <section className="mx-auto flex min-h-[calc(100vh-11rem)] max-w-xl flex-col items-center justify-center rounded-3xl border border-white/10 bg-gradient-to-b from-indigo-500/10 via-white/[0.03] to-transparent px-4 py-8 text-center sm:px-8">
                 <div className="relative">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={activeEpisode.artworkUrl || "/icons/icon-512.png"}
                     alt={activeEpisode.podcastTitle}
-                    className={`h-64 w-64 rounded-3xl object-cover shadow-2xl shadow-indigo-950/70 transition-transform duration-500 sm:h-72 sm:w-72 ${
+                    className={`h-60 w-60 rounded-3xl object-cover shadow-2xl shadow-indigo-950/70 transition-transform duration-500 sm:h-72 sm:w-72 ${
                       isPlaying ? "scale-[1.02] ring-2 ring-indigo-400/50" : "scale-100"
                     }`}
                   />
@@ -1811,43 +1822,37 @@ export function DepthcastsApp({
                 <span className="mt-6 text-xs font-semibold tracking-wider text-indigo-300 uppercase">
                   {activeEpisode.podcastTitle}
                 </span>
-                <h2 className="mt-1.5 max-w-xl text-xl font-bold text-white sm:text-2xl">
+                <h2 className="mt-1.5 max-w-lg text-lg font-bold text-white sm:text-2xl">
                   {activeEpisode.title}
                 </h2>
-                {activeEpisode.description && (
-                  <p className="mt-2 max-w-lg text-xs leading-relaxed text-slate-400 sm:text-sm">
-                    {activeEpisode.description}
-                  </p>
-                )}
 
-                <div className="mt-6 flex flex-wrap justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => updatePlayerLayout("transcript")}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/10"
-                  >
-                    <FileText className="h-3.5 w-3.5" />
-                    Show Transcript
-                  </button>
-                  {activeEpisode.segments.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("sentiment")}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-4 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
-                    >
-                      <Activity className="h-3.5 w-3.5" />
-                      Analyze Sentiment
-                    </button>
-                  )}
-                </div>
+                {/* Centered Play Controls directly below artwork */}
+                <AudioPlayerBar
+                  variant="inline"
+                  episode={activeEpisode}
+                  isPlaying={isPlaying}
+                  currentTimeMs={currentTimeMs}
+                  durationMs={durationMs}
+                  playbackRate={playbackRate}
+                  onTogglePlay={togglePlay}
+                  onSkipSeconds={skipSeconds}
+                  onSeekToMs={seekToMs}
+                  onCycleSpeed={cycleSpeed}
+                  onMarkAsPlayed={handleMarkAsPlayed}
+                  isPlayed={playedEpisodeIds.has(activeEpisode.id)}
+                  onPauseAndArgue={() => handlePauseAndArgue()}
+                  isCasting={isCasting}
+                  castDeviceName={castDeviceName}
+                  onCastClick={() => (isCasting ? stopCasting() : requestCast())}
+                />
               </section>
             ) : (
-              /* Split or Transcript-Focused Layout */
+              /* Transcript, Highlights, or Split Layout — Player slides under at bottom of screen */
               <div
                 className={
                   playerLayout === "split"
-                    ? "grid gap-6 lg:grid-cols-[260px_1fr] lg:items-start"
-                    : "space-y-5"
+                    ? "grid gap-6 pb-36 lg:grid-cols-[260px_1fr] lg:items-start"
+                    : "space-y-5 pb-36"
                 }
               >
                 {playerLayout === "split" ? (
@@ -1906,7 +1911,7 @@ export function DepthcastsApp({
                     </div>
                   </aside>
                 ) : (
-                  /* Compact banner for Transcript-focused layout */
+                  /* Compact banner for Transcript or Highlights layout */
                   <section className="flex items-center gap-3.5 rounded-2xl border border-white/10 bg-gradient-to-br from-white/[0.05] to-indigo-500/[0.06] p-3.5">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -1930,11 +1935,14 @@ export function DepthcastsApp({
                   episode={activeEpisode}
                   currentTimeMs={currentTimeMs}
                   seekTrigger={seekTrigger}
-                  viewMode={transcriptViewMode}
+                  viewMode={playerLayout === "highlights" ? "highlights" : transcriptViewMode}
                   sentimentData={sentimentByEpisode[activeEpisode.id]}
                   insightHighlights={highlightsByEpisode[activeEpisode.id] || []}
                   loadingHighlights={loadingHighlights}
-                  onToggleViewMode={handleToggleTranscriptViewMode}
+                  onToggleViewMode={(mode) => {
+                    if (mode === "highlights") updatePlayerLayout("highlights");
+                    else updatePlayerLayout(playerLayout === "split" ? "split" : "transcript");
+                  }}
                   onSeekToMs={seekToMs}
                   onPauseAndArgueAtMs={(ms) => handlePauseAndArgue(ms)}
                   onEpisodeUpdated={updateEpisodeInState}
@@ -1945,8 +1953,10 @@ export function DepthcastsApp({
         )}
       </main>
 
-      {/* Persistent Audio Player Bar */}
+      {/* Bottom Docked Audio Player Bar — slides smoothly under Transcript / Highlights / Split & other tabs */}
       <AudioPlayerBar
+        variant="docked"
+        visible={!(activeTab === "player" && playerLayout === "artwork")}
         episode={activeEpisode}
         isPlaying={isPlaying}
         currentTimeMs={currentTimeMs}
@@ -1959,6 +1969,9 @@ export function DepthcastsApp({
         onMarkAsPlayed={handleMarkAsPlayed}
         isPlayed={playedEpisodeIds.has(activeEpisode.id)}
         onPauseAndArgue={() => handlePauseAndArgue()}
+        isCasting={isCasting}
+        castDeviceName={castDeviceName}
+        onCastClick={() => (isCasting ? stopCasting() : requestCast())}
       />
 
       {/* Unpack AI Drawer (with conversational TTS voice) */}

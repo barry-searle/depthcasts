@@ -104,10 +104,11 @@ data class PlaybackUpdateRequest(
   val nextUpOrder: List<String>? = null,
 )
 
-enum class PlayerLayoutMode {
-  Split,
-  Artwork,
-  Transcript,
+enum class PlayerLayoutMode(val label: String) {
+  Artwork("Artwork"),
+  Transcript("Transcript"),
+  Highlights("Highlights"),
+  Split("Split"),
 }
 
 enum class AppTab(val label: String) {

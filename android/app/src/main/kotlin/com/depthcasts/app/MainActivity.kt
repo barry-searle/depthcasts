@@ -5,7 +5,9 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -89,6 +91,7 @@ class MainActivity : ComponentActivity() {
           onTogglePixelBudsTrigger = { enabled -> viewModel.setPixelBudsTriggerEnabled(enabled) },
           onSendUnpackPrompt = { viewModel.sendUnpackPrompt(it) },
           onStartVoiceInput = { launchVoiceRecognition() },
+          onCastClick = { openCastPicker() },
         )
       }
     }
@@ -140,5 +143,20 @@ class MainActivity : ComponentActivity() {
       putExtra(RecognizerIntent.EXTRA_PROMPT, "What would you like to unpack?")
     }
     runCatching { voiceLauncher.launch(intent) }
+  }
+
+  private fun openCastPicker() {
+    val castIntent = Intent(Settings.ACTION_CAST_SETTINGS)
+    val launched = runCatching {
+      startActivity(castIntent)
+      true
+    }.getOrDefault(false)
+    if (!launched) {
+      Toast.makeText(
+        this,
+        "Open Quick Settings → Cast to stream to a Cast-enabled device on your Wi-Fi.",
+        Toast.LENGTH_LONG,
+      ).show()
+    }
   }
 }

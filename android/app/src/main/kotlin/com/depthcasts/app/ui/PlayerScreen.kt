@@ -24,11 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
@@ -41,6 +43,8 @@ import androidx.compose.material.icons.rounded.Subscriptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -118,6 +122,7 @@ fun DepthcastsRootScreen(
   onTogglePixelBudsTrigger: (Boolean) -> Unit,
   onSendUnpackPrompt: (String) -> Unit,
   onStartVoiceInput: () -> Unit,
+  onCastClick: () -> Unit = {},
 ) {
   if (state.currentUser == null) {
     SignInScreen(
@@ -148,7 +153,7 @@ fun DepthcastsRootScreen(
             selected = state.activeTab == tab,
             onClick = { onSelectTab(tab) },
             icon = { Icon(icon, contentDescription = tab.label) },
-            label = { Text(tab.label, fontSize = 11.sp) },
+            label = { Text(tab.label, fontSize = 10.sp, maxLines = 1) },
             colors = NavigationBarItemDefaults.colors(
               selectedIconColor = AccentCyan,
               selectedTextColor = AccentCyan,
@@ -157,6 +162,21 @@ fun DepthcastsRootScreen(
               indicatorColor = AccentIndigo.copy(alpha = 0.22f),
             ),
           )
+          if (tab == AppTab.Search) {
+            NavigationBarItem(
+              selected = false,
+              onClick = onCastClick,
+              icon = { Icon(Icons.Rounded.Cast, contentDescription = "Cast") },
+              label = { Text("Cast", fontSize = 10.sp, maxLines = 1) },
+              colors = NavigationBarItemDefaults.colors(
+                selectedIconColor = AccentCyan,
+                selectedTextColor = AccentCyan,
+                unselectedIconColor = TextMuted,
+                unselectedTextColor = TextMuted,
+                indicatorColor = AccentIndigo.copy(alpha = 0.22f),
+              ),
+            )
+          }
         }
       }
     },
@@ -363,31 +383,53 @@ private fun TopBrandBar(
 
     Row(verticalAlignment = Alignment.CenterVertically) {
       if (showModeToggle) {
-        Surface(
-          color = ObsidianSurface,
-          shape = RoundedCornerShape(14.dp),
-          border = BorderStroke(1.dp, ObsidianBorder),
-        ) {
-          Row(modifier = Modifier.padding(2.dp)) {
-            listOf(
-              PlayerLayoutMode.Split to "Split",
-              PlayerLayoutMode.Artwork to "Art",
-              PlayerLayoutMode.Transcript to "Text",
-            ).forEach { (mode, label) ->
-              val selected = layoutMode == mode
-              Surface(
-                onClick = { onSelectLayoutMode(mode) },
-                color = if (selected) AccentIndigo.copy(alpha = 0.3f) else Color.Transparent,
-                shape = RoundedCornerShape(10.dp),
-              ) {
-                Text(
-                  text = label,
-                  color = if (selected) TextPrimary else TextSecondary,
-                  fontSize = 11.sp,
-                  fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                )
-              }
+        var viewMenuExpanded by remember { mutableStateOf(false) }
+        Box {
+          Surface(
+            onClick = { viewMenuExpanded = true },
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, ObsidianBorder),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "View: ${layoutMode.label}",
+                color = TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Spacer(Modifier.width(4.dp))
+              Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Choose player view",
+                tint = TextSecondary,
+                modifier = Modifier.size(16.dp),
+              )
+            }
+          }
+          DropdownMenu(
+            expanded = viewMenuExpanded,
+            onDismissRequest = { viewMenuExpanded = false },
+            containerColor = ObsidianSurface,
+          ) {
+            PlayerLayoutMode.entries.forEach { mode ->
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = mode.label,
+                    color = if (layoutMode == mode) AccentCyan else TextPrimary,
+                    fontWeight = if (layoutMode == mode) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = 13.sp,
+                  )
+                },
+                onClick = {
+                  viewMenuExpanded = false
+                  onSelectLayoutMode(mode)
+                },
+              )
             }
           }
         }
@@ -426,9 +468,74 @@ private fun PlayerTabContent(
           Text("Select an episode in Next Up to start listening.", color = TextSecondary)
         }
       }
+    } else if (state.layoutMode == PlayerLayoutMode.Artwork) {
+      // Clean centered Artwork + Play Controls view (default)
+      Column(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+      ) {
+        AsyncImage(
+          model = episode.artworkUrl,
+          contentDescription = episode.title,
+          contentScale = ContentScale.Crop,
+          modifier = Modifier
+            .size(220.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(ObsidianCard),
+        )
+        Spacer(Modifier.height(18.dp))
+        Text(
+          text = episode.podcastTitle.uppercase(),
+          fontSize = 11.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = AccentCyan,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+          text = episode.title,
+          fontSize = 17.sp,
+          fontWeight = FontWeight.Bold,
+          color = TextPrimary,
+          maxLines = 2,
+          overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(10.dp))
+        Surface(
+          onClick = onCycleSpeed,
+          color = ObsidianCard,
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(1.dp, ObsidianBorder),
+        ) {
+          Text(
+            text = "${state.playbackSpeed}×",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = AccentCyan,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+          )
+        }
+        Spacer(Modifier.height(16.dp))
+        TransportControlsBar(
+          positionMs = state.positionMs,
+          durationMs = state.durationMs,
+          isPlaying = state.isPlaying,
+          isPlayed = episode.id in state.playedEpisodeIds,
+          onTogglePlayPause = onTogglePlayPause,
+          onSkipSeconds = onSkipSeconds,
+          onSeekToMs = onSeekToMs,
+          onMarkAsPlayed = onMarkAsPlayed,
+          onOpenUnpack = { onOpenUnpack(null) },
+        )
+      }
     } else {
-      // Episode header card
-      if (state.layoutMode != PlayerLayoutMode.Transcript) {
+      // Split, Transcript, or Highlights view — player docks to the bottom under content
+      if (state.layoutMode == PlayerLayoutMode.Split) {
         Surface(
           color = ObsidianSurface,
           shape = RoundedCornerShape(20.dp),
@@ -446,7 +553,7 @@ private fun PlayerTabContent(
               contentDescription = episode.title,
               contentScale = ContentScale.Crop,
               modifier = Modifier
-                .size(if (state.layoutMode == PlayerLayoutMode.Artwork) 96.dp else 56.dp)
+                .size(56.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(ObsidianCard),
             )
@@ -488,42 +595,45 @@ private fun PlayerTabContent(
         }
       }
 
-      // Synced transcript list
-      if (state.layoutMode != PlayerLayoutMode.Artwork) {
-        val listState = rememberLazyListState()
-        val activeIndex = episode.segments.indexOfLast { it.startMs <= state.positionMs }
-          .coerceAtLeast(0)
-
-        LaunchedEffect(activeIndex, state.isPlaying) {
-          if (state.isPlaying && episode.segments.isNotEmpty()) {
-            listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
-          }
-        }
-
-        LazyColumn(
-          state = listState,
-          modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-          contentPadding = PaddingValues(vertical = 8.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          itemsIndexed(episode.segments) { idx, seg ->
-            val isActive = idx == activeIndex
-            TranscriptRow(
-              segment = seg,
-              isActive = isActive,
-              onSeek = { onSeekToMs(seg.startMs) },
-              onUnpack = { onOpenUnpack(seg.startMs + 2000L) },
-            )
-          }
-        }
+      val displayedSegments = if (state.layoutMode == PlayerLayoutMode.Highlights) {
+        episode.segments.filterIndexed { idx, seg ->
+          seg.text.length >= 90 && (idx % 4 == 0 || seg.text.contains("?"))
+        }.ifEmpty { episode.segments.take(10) }
       } else {
-        Spacer(Modifier.weight(1f))
+        episode.segments
       }
 
-      // Docked transport bar + Mark as Played + Unpack CTA
+      val listState = rememberLazyListState()
+      val activeIndex = displayedSegments.indexOfLast { it.startMs <= state.positionMs }
+        .coerceAtLeast(0)
+
+      LaunchedEffect(activeIndex, state.isPlaying) {
+        if (state.isPlaying && displayedSegments.isNotEmpty() && state.layoutMode != PlayerLayoutMode.Highlights) {
+          listState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
+        }
+      }
+
+      LazyColumn(
+        state = listState,
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        itemsIndexed(displayedSegments) { idx, seg ->
+          val isActive = idx == activeIndex
+          TranscriptRow(
+            segment = seg,
+            isActive = isActive,
+            onSeek = { onSeekToMs(seg.startMs) },
+            onUnpack = { onOpenUnpack(seg.startMs + 2000L) },
+          )
+        }
+      }
+
+      // Docked transport bar slides under Transcript / Highlights / Split
       TransportControlsBar(
         positionMs = state.positionMs,
         durationMs = state.durationMs,

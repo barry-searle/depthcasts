@@ -80,3 +80,8 @@ Build a lightweight, mobile-first Progressive Web App (PWA) for listening to pod
 - move the "Mark as Played" button to the right. I want it slightly separated from the skip forward and play/pause.
 
 - by default do not show the transcription. Default to artwork and play controls.  Have an unpack button to the right of the play controls though, so the user can pause to unpack something.  For some reason on the webapp in player mode on android there is no unpack bitton the the right of the controls.  The unpack button should always be there.
+
+
+## Changelist 1.9
+- dont show the transcript on the player page by default.  I want it to be clean. Have a "View" dropdown button that allows the user to choose between "Artwork", "Transcript", "Highlights", and split which gives the user the option to view the artwork and transcription side by side.  Artwork should be the default.  It should show the artwork and the play controls with the skip forward and skip back buttons, the play pause button, and the mark as played button.  The player is centered on the page.  When the user clicks on "Transcript" it shows the transcript of the current episode.  The player moves to the bottom of the screen and slides under the transcript.  When the user clicks on "Highlights" it shows the highlights of the current episode.  The player moves to the bottom of the screen and slides under the highlights. 
+- The player page must not have "Up next" on it.  This is a distraction.  The up next page is available from the navigation menu.  We should add a "cast" icon to the bottom bar, next to the search icon.  When clicked it allows you to cast what is playing to a cast enabled device on the network.
