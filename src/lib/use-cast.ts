@@ -7,8 +7,17 @@ interface CastMediaInfoLike {
   metadata?: unknown;
 }
 
+interface CastMediaSessionLike {
+  pause?: (
+    request: unknown,
+    successCallback?: () => void,
+    errorCallback?: () => void
+  ) => void;
+}
+
 interface CastSessionLike {
   getCastDevice?: () => { friendlyName?: string };
+  getMediaSession?: () => CastMediaSessionLike | null;
   loadMedia?: (request: unknown) => Promise<void>;
   endSession?: (stopCasting: boolean) => void;
 }
@@ -243,6 +252,17 @@ export function useCast({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeEpisode.id]);
 
+  const pauseCast = useCallback(() => {
+    try {
+      const w = window as unknown as CastWindow;
+      const session = w.cast?.framework?.CastContext?.getInstance()?.getCurrentSession();
+      const mediaSession = session?.getMediaSession?.();
+      mediaSession?.pause?.(null);
+    } catch {
+      // ignore if no active Cast media session
+    }
+  }, []);
+
   const stopCasting = useCallback(() => {
     const w = window as unknown as CastWindow;
     const session = w.cast?.framework?.CastContext?.getInstance()?.getCurrentSession();
@@ -339,6 +359,7 @@ export function useCast({
     castDeviceName,
     castBanner,
     requestCast,
+    pauseCast,
     stopCasting,
   };
 }

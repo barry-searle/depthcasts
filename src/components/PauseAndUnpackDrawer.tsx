@@ -26,6 +26,7 @@ interface PauseAndUnpackDrawerProps {
   messages: ArgueMessage[];
   onMessagesChange: React.Dispatch<React.SetStateAction<ArgueMessage[]>>;
   voiceSettings: VoiceSettings;
+  onEnsurePodcastPaused?: () => void;
   onClose: () => void;
   onResumeWithRewind: () => void;
 }
@@ -126,6 +127,7 @@ export function PauseAndUnpackDrawer({
   messages,
   onMessagesChange,
   voiceSettings,
+  onEnsurePodcastPaused,
   onClose,
   onResumeWithRewind,
 }: PauseAndUnpackDrawerProps) {
@@ -184,6 +186,7 @@ export function PauseAndUnpackDrawer({
     if (!clean) return;
 
     stopSpeech();
+    onEnsurePodcastPaused?.();
     const myGen = ttsGenerationRef.current;
     const abortController = new AbortController();
     ttsAbortRef.current = abortController;
@@ -239,6 +242,7 @@ export function PauseAndUnpackDrawer({
         URL.revokeObjectURL(url);
         return;
       }
+      onEnsurePodcastPaused?.();
       await audio.play();
     } catch {
       if (myGen === ttsGenerationRef.current) {
@@ -260,7 +264,9 @@ export function PauseAndUnpackDrawer({
   }, [messages, isStreaming]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (isOpen) {
+      onEnsurePodcastPaused?.();
+    } else {
       stopSpeech();
       recognitionRef.current?.stop();
     }
@@ -271,7 +277,7 @@ export function PauseAndUnpackDrawer({
         mediaRecorderRef.current.stop();
       }
     };
-  }, [isOpen]);
+  }, [isOpen, onEnsurePodcastPaused]);
 
   if (!isOpen) return null;
 
@@ -279,7 +285,8 @@ export function PauseAndUnpackDrawer({
     const trimmed = promptText.trim();
     if (!trimmed || isStreaming || isStreamingRef.current) return;
 
-    // Stop any active speech or mic capture before starting the new turn
+    // Stop any active speech, ensure main podcast stays paused, and stop mic capture before starting the new turn
+    onEnsurePodcastPaused?.();
     stopSpeech();
     if (recognitionRef.current) {
       try {

@@ -135,6 +135,11 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
           mediaController = controller
           controller.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+              if (isPlaying && (_uiState.value.isUnpackOpen || _uiState.value.isSpeakingTts)) {
+                controller.pause()
+                _uiState.update { it.copy(isPlaying = false) }
+                return
+              }
               _uiState.update { it.copy(isPlaying = isPlaying) }
               syncHandsFreeListener()
               if (!isPlaying) {
@@ -317,6 +322,11 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   fun togglePlayPause() {
     val controller = mediaController ?: return
+    if (_uiState.value.isUnpackOpen || _uiState.value.isSpeakingTts) {
+      controller.pause()
+      _uiState.update { it.copy(isPlaying = false) }
+      return
+    }
     if (controller.isPlaying) {
       controller.pause()
     } else {
@@ -541,14 +551,15 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   fun openUnpack(atTimestampMs: Long? = null) {
     handsFreeInvoker.stop()
-    mediaController?.pause()
     val anchor = atTimestampMs ?: _uiState.value.positionMs
     _uiState.update {
       it.copy(
         isUnpackOpen = true,
+        isPlaying = false,
         unpackTimestampMs = anchor,
       )
     }
+    mediaController?.pause()
   }
 
   fun closeUnpack(resumeWithRewind: Boolean = false) {
@@ -568,6 +579,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     if (trimmed.isEmpty() || _uiState.value.isUnpackStreaming) return
 
     stopTts()
+    mediaController?.pause()
     val anchorMs = _uiState.value.unpackTimestampMs
     val priorHistory = _uiState.value.unpackMessages
     val userMsg = UnpackMessage(role = "user", content = trimmed, timestampMs = anchorMs)
@@ -621,6 +633,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   private fun speakWithChirpTts(text: String) {
     stopTts()
+    mediaController?.pause()
     val myGen = ttsGeneration
     ttsJob = viewModelScope.launch {
       _uiState.update { it.copy(isSpeakingTts = true) }
@@ -649,6 +662,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
             true
           }
           prepare()
+          mediaController?.pause()
           start()
         }
         if (!isActive || myGen != ttsGeneration) {

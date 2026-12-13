@@ -100,9 +100,11 @@ export function DepthcastsApp({
   const [seekTrigger, setSeekTrigger] = useState(0);
   const [cloudLookupBanner, setCloudLookupBanner] = useState<string | null>(null);
 
-  // Voice settings & Pause & Argue state
+  // Voice settings & Pause & Unpack state
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
   const [isArgueOpen, setIsArgueOpen] = useState(false);
+  const isArgueOpenRef = useRef(isArgueOpen);
+  isArgueOpenRef.current = isArgueOpen;
   const [capturedTimestampMs, setCapturedTimestampMs] = useState(0);
   const [chatByEpisode, setChatByEpisode] = useState<Record<string, ArgueMessage[]>>({});
 
@@ -292,13 +294,22 @@ export function DepthcastsApp({
     setIsPlaying(false);
   }, []);
 
-  const { isCasting, castDeviceName, castBanner, requestCast, stopCasting } = useCast({
+  const { isCasting, castDeviceName, castBanner, requestCast, pauseCast, stopCasting } = useCast({
     audioRef,
     activeEpisode,
     currentTimeMs,
     isPlaying,
     onPauseLocalAudio: pauseLocalAudio,
   });
+
+  const ensurePodcastPaused = useCallback(() => {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+    }
+    pauseCast();
+    setIsPlaying(false);
+  }, [pauseCast]);
 
   // When switching episodes while already in Highlights view, fetch highlights for the new episode
   useEffect(() => {
@@ -1225,9 +1236,19 @@ export function DepthcastsApp({
   const togglePlay = useCallback(async () => {
     const audio = audioRef.current;
     if (!audio) return;
+    if (isArgueOpenRef.current) {
+      audio.pause();
+      setIsPlaying(false);
+      return;
+    }
     if (audio.paused) {
       try {
         await audio.play();
+        if (isArgueOpenRef.current) {
+          audio.pause();
+          setIsPlaying(false);
+          return;
+        }
         setIsPlaying(true);
       } catch {
         setIsPlaying(false);
@@ -1258,25 +1279,25 @@ export function DepthcastsApp({
 
   const handlePauseAndArgue = useCallback(
     (overrideMs?: number) => {
+      // Mark Unpack open synchronously BEFORE pausing so any in-flight play() or MediaSession resume is blocked
+      isArgueOpenRef.current = true;
       const audio = audioRef.current;
-      if (audio && !audio.paused) {
-        audio.pause();
-      }
-      setIsPlaying(false);
       const exactMs =
         typeof overrideMs === "number"
           ? overrideMs
           : audio
             ? Math.round(audio.currentTime * 1000)
             : currentTimeMs;
+      ensurePodcastPaused();
       setCapturedTimestampMs(exactMs);
       setIsArgueOpen(true);
     },
-    [currentTimeMs]
+    [currentTimeMs, ensurePodcastPaused]
   );
 
   const handleResumeWithRewind = useCallback(async () => {
     const rewindTargetMs = Math.max(0, capturedTimestampMs - RESUME_REWIND_MS);
+    isArgueOpenRef.current = false;
     setIsArgueOpen(false);
     seekToMs(rewindTargetMs);
     const audio = audioRef.current;
@@ -1319,6 +1340,11 @@ export function DepthcastsApp({
     };
 
     safeSetHandler("play", () => {
+      if (isArgueOpenRef.current) {
+        audioRef.current?.pause();
+        setIsPlaying(false);
+        return;
+      }
       audioRef.current?.play().then(() => setIsPlaying(true)).catch(() => {});
     });
     safeSetHandler("pause", () => {
@@ -1478,7 +1504,14 @@ export function DepthcastsApp({
             });
           }
         }}
-        onPlay={() => setIsPlaying(true)}
+        onPlay={(e) => {
+          if (isArgueOpenRef.current) {
+            e.currentTarget.pause();
+            setIsPlaying(false);
+            return;
+          }
+          setIsPlaying(true);
+        }}
         onPause={(e) => {
           setIsPlaying(false);
           const ms = Math.round(e.currentTarget.currentTime * 1000);
@@ -2053,7 +2086,11 @@ export function DepthcastsApp({
         messages={currentEpisodeMessages}
         onMessagesChange={setCurrentEpisodeMessages}
         voiceSettings={voiceSettings}
-        onClose={() => setIsArgueOpen(false)}
+        onEnsurePodcastPaused={ensurePodcastPaused}
+        onClose={() => {
+          isArgueOpenRef.current = false;
+          setIsArgueOpen(false);
+        }}
         onResumeWithRewind={handleResumeWithRewind}
       />
     </div>
