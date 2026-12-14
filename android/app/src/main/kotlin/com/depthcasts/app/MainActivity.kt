@@ -93,6 +93,10 @@ class MainActivity : ComponentActivity() {
           onSendUnpackPrompt = { viewModel.sendUnpackPrompt(it) },
           onStartVoiceInput = { launchVoiceRecognition() },
           onCastClick = { openCastPicker() },
+          onAddBookmark = { ts, text -> viewModel.addBookmark(ts, text) },
+          onOpenListeningSummary = { viewModel.openListeningSummary(it) },
+          onCloseListeningSummary = { viewModel.closeListeningSummary() },
+          onGenerateListeningSummary = { force -> viewModel.generateListeningSummary(force) },
         )
       }
     }

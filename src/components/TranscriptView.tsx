@@ -1,8 +1,18 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { LocateFixed, AlertTriangle, MessageSquareQuote, RefreshCw, Loader2, Sparkles } from "lucide-react";
+import {
+  LocateFixed,
+  AlertTriangle,
+  MessageSquareQuote,
+  RefreshCw,
+  Loader2,
+  Sparkles,
+  Bookmark,
+  X,
+} from "lucide-react";
 import { EpisodeRecord, TranscriptSegment } from "@/lib/types";
+import type { EpisodeBookmark } from "@/lib/bookmark-store";
 import { formatTimeMs } from "@/lib/time";
 import { loadTranscriptAutoScroll, saveTranscriptAutoScroll } from "@/lib/transcript-prefs";
 import type { SentimentMatch } from "@/app/api/sentiment/route";
@@ -16,6 +26,9 @@ interface TranscriptViewProps {
   autoFollow?: boolean;
   onToggleAutoFollow?: () => void;
   hideTopControls?: boolean;
+  bookmarks?: EpisodeBookmark[];
+  onAddBookmark?: (timestampMs: number, segmentText?: string) => void;
+  onDeleteBookmark?: (bookmarkId: string) => void;
   sentimentData?: { subject: string; summary: string | null; matches: SentimentMatch[] };
   insightHighlights?: InsightHighlight[];
   loadingHighlights?: boolean;
@@ -33,6 +46,9 @@ export function TranscriptView({
   autoFollow: controlledAutoFollow,
   onToggleAutoFollow,
   hideTopControls = false,
+  bookmarks = [],
+  onAddBookmark,
+  onDeleteBookmark,
   sentimentData,
   insightHighlights = [],
   loadingHighlights = false,
@@ -69,6 +85,7 @@ export function TranscriptView({
   const [whisperProgressPct, setWhisperProgressPct] = useState<number>(0);
   const [liveSegments, setLiveSegments] = useState<TranscriptSegment[]>([]);
   const [whisperError, setWhisperError] = useState<string | null>(null);
+  const [expandedUnpackBookmarkId, setExpandedUnpackBookmarkId] = useState<string | null>(null);
   const activeRef = useRef<HTMLDivElement | null>(null);
 
   const displayedSegments =
@@ -367,6 +384,28 @@ export function TranscriptView({
         : classified.filter((c) => c.color !== "none")
       : classified;
 
+  // Map every bookmark to its owning segment index so Bookmark / Unpack pills appear right on the segment
+  const bookmarksBySegIndex = new Map<number, EpisodeBookmark[]>();
+  if (bookmarks.length > 0 && displayedSegments.length > 0) {
+    for (const bm of bookmarks) {
+      let targetIdx = displayedSegments.findIndex(
+        (s) => bm.timestampMs >= s.startMs && bm.timestampMs < s.endMs
+      );
+      if (targetIdx === -1) {
+        for (let i = displayedSegments.length - 1; i >= 0; i--) {
+          if (displayedSegments[i].startMs <= bm.timestampMs) {
+            targetIdx = i;
+            break;
+          }
+        }
+        if (targetIdx === -1) targetIdx = 0;
+      }
+      const list = bookmarksBySegIndex.get(targetIdx) || [];
+      list.push(bm);
+      bookmarksBySegIndex.set(targetIdx, list);
+    }
+  }
+
   return (
     <div className="flex flex-col">
       {transcribingWhisper && (
@@ -451,6 +490,8 @@ export function TranscriptView({
         <div className="space-y-2.5 pb-40">
           {visibleItems.map(({ seg, idx, color, badge }) => {
             const isActive = idx === activeIndex;
+            const segBookmarks = bookmarksBySegIndex.get(idx) || [];
+            const hasManualBookmark = segBookmarks.some((b) => b.attribute !== "Unpack");
             const highlightStyle =
               viewMode === "highlights"
                 ? color === "green"
@@ -514,20 +555,86 @@ export function TranscriptView({
                         {badge}
                       </span>
                     )}
+
+                    {/* Bookmark & Unpack Pills directly on the segment */}
+                    {segBookmarks.map((bm) =>
+                      bm.attribute === "Unpack" ? (
+                        <button
+                          key={bm.id}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setExpandedUnpackBookmarkId((curr) =>
+                              curr === bm.id ? null : bm.id
+                            );
+                          }}
+                          title="View Unpack Q&A"
+                          className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 transition hover:bg-amber-400/25"
+                        >
+                          <Sparkles className="h-2.5 w-2.5" />
+                          Unpack
+                        </button>
+                      ) : (
+                        <span
+                          key={bm.id}
+                          className="inline-flex items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-200"
+                        >
+                          <Bookmark className="h-2.5 w-2.5 fill-current" />
+                          Bookmarked
+                          {onDeleteBookmark && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteBookmark(bm.id);
+                              }}
+                              aria-label="Remove bookmark"
+                              className="ml-0.5 rounded-full p-0.5 hover:bg-emerald-400/25"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          )}
+                        </span>
+                      )
+                    )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onPauseAndArgueAtMs(seg.startMs + 2000);
-                    }}
-                    title="Unpack this moment"
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-[11px] font-medium text-amber-200 opacity-85 transition hover:bg-amber-400/20 hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-                  >
-                    <MessageSquareQuote className="h-3 w-3" />
-                    Unpack
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {onAddBookmark && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAddBookmark(seg.startMs, seg.text);
+                        }}
+                        title="Bookmark this moment"
+                        aria-label={`Bookmark segment at ${formatTimeMs(seg.startMs)}`}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                          hasManualBookmark
+                            ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                            : "border-white/15 bg-white/5 text-slate-300 opacity-85 hover:border-emerald-400/50 hover:bg-emerald-500/15 hover:text-emerald-200 group-hover:opacity-100"
+                        }`}
+                      >
+                        <Bookmark
+                          className={`h-3 w-3 ${hasManualBookmark ? "fill-current" : ""}`}
+                        />
+                        <span className="hidden sm:inline">Bookmark</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPauseAndArgueAtMs(seg.startMs + 2000);
+                      }}
+                      title="Unpack this moment"
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-[11px] font-medium text-amber-200 opacity-85 transition hover:bg-amber-400/20 hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                    >
+                      <MessageSquareQuote className="h-3 w-3" />
+                      Unpack
+                    </button>
+                  </div>
                 </div>
 
                 <p
@@ -537,6 +644,38 @@ export function TranscriptView({
                 >
                   {seg.text}
                 </p>
+
+                {/* Inline expandable Unpack Q&A card when user clicks an Unpack pill */}
+                {segBookmarks.some((b) => b.id === expandedUnpackBookmarkId) && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-3 space-y-2 rounded-xl border border-amber-400/30 bg-black/45 p-3 text-xs"
+                  >
+                    {segBookmarks
+                      .filter((b) => b.id === expandedUnpackBookmarkId)
+                      .map((bm) => (
+                        <div key={bm.id} className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] font-bold tracking-wider text-amber-300 uppercase">
+                              Unpack Q&amp;A · {formatTimeMs(bm.timestampMs)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedUnpackBookmarkId(null)}
+                              aria-label="Close Q&A"
+                              className="text-slate-400 hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <p className="font-semibold text-white">Q: {bm.question}</p>
+                          <p className="whitespace-pre-wrap leading-relaxed text-slate-200">
+                            {bm.response}
+                          </p>
+                        </div>
+                      ))}
+                  </div>
+                )}
               </div>
             );
           })}

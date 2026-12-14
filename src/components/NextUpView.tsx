@@ -17,9 +17,21 @@ import {
   GripVertical,
   ChevronUp,
   ChevronDown,
+  History,
+  Sparkles,
+  Bookmark,
 } from "lucide-react";
 import { EpisodeRecord } from "@/lib/types";
 import { formatDurationSec, formatTimeMs } from "@/lib/time";
+
+export interface ListenedEpisodeEntry {
+  episode: EpisodeRecord;
+  lastListenedAt?: string;
+  listenedSec?: number;
+  questionCount: number;
+  bookmarkCount: number;
+  isPlayed: boolean;
+}
 
 export interface QueueItem {
   episodeId: string;
@@ -47,6 +59,8 @@ interface NextUpViewProps {
   onRetryQueueItem: (episodeId: string) => void;
   onPlayEpisode: (episode: EpisodeRecord) => void;
   onOpenSentimentForEpisode: (episode: EpisodeRecord) => void;
+  listenedEpisodes?: ListenedEpisodeEntry[];
+  onOpenListeningSummary?: (episode: EpisodeRecord) => void;
 }
 
 export function NextUpView({
@@ -66,6 +80,8 @@ export function NextUpView({
   onRetryQueueItem,
   onPlayEpisode,
   onOpenSentimentForEpisode,
+  listenedEpisodes = [],
+  onOpenListeningSummary,
 }: NextUpViewProps) {
   const queuedIds = new Set(queue.map((q) => q.episodeId));
   const availableToAdd = episodes.filter((e) => !queuedIds.has(e.id));
@@ -390,6 +406,92 @@ export function NextUpView({
                       </button>
                     </div>
                   </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Listened To Section with Listening Summary Button on the Right */}
+      <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+            <History className="h-4 w-4" />
+            <span>Listened To</span>
+          </div>
+          <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] text-slate-300">
+            {listenedEpisodes.length} episode{listenedEpisodes.length === 1 ? "" : "s"}
+          </span>
+        </div>
+        <p className="mt-1 text-xs text-slate-400">
+          Review when you listened, your saved bookmarks &amp; Unpack Q&amp;As, and how your
+          perspective evolved.
+        </p>
+
+        {listenedEpisodes.length === 0 ? (
+          <div className="mt-4 rounded-xl border border-dashed border-white/15 bg-black/25 p-5 text-center text-xs text-slate-400">
+            Episodes you listen to, bookmark, or mark as played will appear here with a{" "}
+            <strong>Listening Summary</strong>.
+          </div>
+        ) : (
+          <div className="mt-4 space-y-2.5">
+            {listenedEpisodes.map((entry) => {
+              const { episode: ep } = entry;
+              return (
+                <div
+                  key={ep.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/35 p-3 sm:flex-nowrap"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={ep.artworkUrl || "/icons/icon-192.png"}
+                      alt={ep.podcastTitle}
+                      onClick={() => onPlayEpisode(ep)}
+                      className="h-12 w-12 shrink-0 cursor-pointer rounded-xl object-cover ring-1 ring-white/10"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[11px] font-semibold tracking-wider text-indigo-300 uppercase">
+                        {ep.podcastTitle}
+                      </p>
+                      <h3 className="truncate text-sm font-semibold text-white">{ep.title}</h3>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                        {entry.isPlayed && (
+                          <span className="inline-flex items-center gap-1 text-emerald-300">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Played
+                          </span>
+                        )}
+                        {entry.listenedSec && entry.listenedSec > 0 ? (
+                          <span>{formatDurationSec(entry.listenedSec)} listened</span>
+                        ) : null}
+                        {entry.bookmarkCount > 0 && (
+                          <span className="inline-flex items-center gap-1 text-amber-200">
+                            <Bookmark className="h-3 w-3" />
+                            {entry.bookmarkCount}
+                          </span>
+                        )}
+                        {entry.questionCount > 0 && (
+                          <span className="inline-flex items-center gap-1 text-indigo-200">
+                            <Sparkles className="h-3 w-3" />
+                            {entry.questionCount} Q&amp;A
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {onOpenListeningSummary && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenListeningSummary(ep)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-400/25"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                      Listening Summary
+                    </button>
+                  )}
                 </div>
               );
             })}

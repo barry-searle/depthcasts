@@ -93,3 +93,15 @@ Build a lightweight, mobile-first Progressive Web App (PWA) for listening to pod
 - When in transcript mode, ensure the default on the transcript is not autoscroll.  Persist the users settings. If they turn on out-scroll then persist it, but if they do not turn on autoscroll do not default it on.
 
 - when transcript is on and autoscroll is on, the button to trun autoscroll off, must always be available without having to scroll to the start of the transcript. Freeze the view dropdown, show highlights, and autoscroll buttons.
+
+
+## Changelist 2.1
+- for every user, I want to keep the questions asked of the agent, and the responses given. For now, during the test phase we can keep the actual user id, but ultimately we will need to ensure the users privacy by logging questions and answers under a deterministic hash of the users logon.
+
+- add the ability to add a bookmark to a specific part of a podcast. Add a button the user can click. and a Bookmark "Pill" appears on that segment.  All bookmarks get saved to the users firestore object.  Dtore bookmarks in a new collection in firestore that clearly reference the parent user, and podcast. I want to be able to view a heirarchy of user-->Podcast-->bookmark. I also want to see podcast-->bookmark, so I can see highly bookmarked locations.
+
+- when the user clicks "Unpack" to ask a question, that location must automatically be bookmarked. The "Unpack" bookmark must have a specifica attribute of "Unpack", and must have the question and the response.
+
+- after listening to a podcast I want the user to be able to review a summary of the podcast, that includes the perspective they shifted to with their questions and answers.
+
+- add a section to the queue page that is the "Listened to" section.  This contains all the podcasts you have listened to and on the right-hand side is a button that takes you to the "listening Summary". The Listening Summary page pops up when you click it and tells you when you listened, how long it took you, how many questions you asked, what are the associated bookmarks. When you click on a bookmark with "Unpack" Q&A I want you to display the question and answer.  At the bottom should be a summarize button that explains the thesis of the podcast, and what you discovered with your Q&A. Did you validate the thesis, or did poke holes in it, and where.

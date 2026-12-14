@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.DragHandle
@@ -41,7 +42,9 @@ import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -84,7 +87,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.depthcasts.app.model.AppTab
+import com.depthcasts.app.model.EpisodeBookmark
 import com.depthcasts.app.model.EpisodeRecord
+import com.depthcasts.app.model.ListeningSummaryResponse
 import com.depthcasts.app.model.PlayerLayoutMode
 import com.depthcasts.app.model.TranscriptSegment
 import com.depthcasts.app.model.formatTimeMs
@@ -125,6 +130,10 @@ fun DepthcastsRootScreen(
   onSendUnpackPrompt: (String) -> Unit,
   onStartVoiceInput: () -> Unit,
   onCastClick: () -> Unit = {},
+  onAddBookmark: (Long, String?) -> Unit = { _, _ -> },
+  onOpenListeningSummary: (EpisodeRecord) -> Unit = {},
+  onCloseListeningSummary: () -> Unit = {},
+  onGenerateListeningSummary: (Boolean) -> Unit = {},
 ) {
   if (state.currentUser == null) {
     SignInScreen(
@@ -206,17 +215,22 @@ fun DepthcastsRootScreen(
           onCycleSpeed = onCycleSpeed,
           onMarkAsPlayed = onMarkAsPlayed,
           onOpenUnpack = onOpenUnpack,
+          onAddBookmark = onAddBookmark,
           modifier = Modifier.weight(1f),
         )
 
         AppTab.NextUp -> ReorderableNextUpList(
           episodes = state.nextUpQueue.ifEmpty { state.episodes },
+          allEpisodes = state.episodes,
+          playedEpisodeIds = state.playedEpisodeIds,
+          bookmarksByEpisode = state.bookmarksByEpisode,
           selectedEpisodeId = state.selectedEpisode?.id,
           transcribingEpisodeId = state.transcribingEpisodeId,
           transcribeProgressPct = state.transcribeProgressPct,
           isLoading = state.isLoadingEpisodes,
           onSelectEpisode = onSelectEpisode,
           onReorder = onReorderNextUp,
+          onOpenListeningSummary = onOpenListeningSummary,
           modifier = Modifier.weight(1f),
         )
 
@@ -239,6 +253,17 @@ fun DepthcastsRootScreen(
         )
       }
     }
+  }
+
+  if (state.summaryEpisode != null) {
+    ListeningSummaryDialog(
+      episode = state.summaryEpisode,
+      data = state.summaryData,
+      isLoading = state.isLoadingSummary,
+      isGenerating = state.isGeneratingSummary,
+      onSummarize = { onGenerateListeningSummary(state.summaryData?.summary != null) },
+      onDismiss = onCloseListeningSummary,
+    )
   }
 
   if (state.isUnpackOpen) {
@@ -457,6 +482,7 @@ private fun PlayerTabContent(
   onCycleSpeed: () -> Unit,
   onMarkAsPlayed: () -> Unit,
   onOpenUnpack: (Long?) -> Unit,
+  onAddBookmark: (Long, String?) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val episode = state.selectedEpisode
@@ -512,19 +538,49 @@ private fun PlayerTabContent(
           overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(10.dp))
-        Surface(
-          onClick = onCycleSpeed,
-          color = ObsidianCard,
-          shape = RoundedCornerShape(12.dp),
-          border = BorderStroke(1.dp, ObsidianBorder),
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(
-            text = "${state.playbackSpeed}×",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = AccentCyan,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-          )
+          Surface(
+            onClick = onCycleSpeed,
+            color = ObsidianCard,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, ObsidianBorder),
+          ) {
+            Text(
+              text = "${state.playbackSpeed}×",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = AccentCyan,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+          }
+          Surface(
+            onClick = { onAddBookmark(state.positionMs, null) },
+            color = AccentCyan.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.45f)),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Bookmark,
+                contentDescription = "Bookmark moment",
+                tint = AccentCyan,
+                modifier = Modifier.size(14.dp),
+              )
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = "Bookmark",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AccentCyan,
+              )
+            }
+          }
         }
         Spacer(Modifier.height(16.dp))
         TransportControlsBar(
@@ -693,6 +749,8 @@ private fun PlayerTabContent(
         }
       }
 
+      val episodeBookmarks = state.bookmarksByEpisode[episode.id].orEmpty()
+
       LazyColumn(
         state = listState,
         modifier = Modifier
@@ -704,10 +762,15 @@ private fun PlayerTabContent(
       ) {
         itemsIndexed(displayedSegments) { idx, seg ->
           val isActive = idx == activeIndex
+          val segBookmarks = episodeBookmarks.filter { bm ->
+            bm.timestampMs in seg.startMs until (seg.endMs.coerceAtLeast(seg.startMs + 1L))
+          }
           TranscriptRow(
             segment = seg,
             isActive = isActive,
+            bookmarks = segBookmarks,
             onSeek = { onSeekToMs(seg.startMs) },
+            onBookmark = { onAddBookmark(seg.startMs, seg.text) },
             onUnpack = { onOpenUnpack(seg.startMs + 2000L) },
           )
         }
@@ -733,7 +796,9 @@ private fun PlayerTabContent(
 private fun TranscriptRow(
   segment: TranscriptSegment,
   isActive: Boolean,
+  bookmarks: List<EpisodeBookmark> = emptyList(),
   onSeek: () -> Unit,
+  onBookmark: () -> Unit = {},
   onUnpack: () -> Unit,
 ) {
   Surface(
@@ -764,30 +829,70 @@ private fun TranscriptRow(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text(
-            text = buildString {
-              append(formatTimeMs(segment.startMs))
-              if (!segment.speaker.isNullOrBlank()) {
-                append(" · ")
-                append(segment.speaker)
-              }
-            },
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (isActive) AccentCyan else TextMuted,
-          )
-          Surface(
-            onClick = onUnpack,
-            color = AccentAmber.copy(alpha = 0.14f),
-            shape = RoundedCornerShape(8.dp),
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
             Text(
-              text = "Unpack",
-              fontSize = 10.sp,
+              text = buildString {
+                append(formatTimeMs(segment.startMs))
+                if (!segment.speaker.isNullOrBlank()) {
+                  append(" · ")
+                  append(segment.speaker)
+                }
+              },
+              fontSize = 11.sp,
               fontWeight = FontWeight.SemiBold,
-              color = AccentAmber,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              color = if (isActive) AccentCyan else TextMuted,
             )
+            bookmarks.forEach { bm ->
+              val isUnpack = bm.attribute == "Unpack"
+              Surface(
+                color = if (isUnpack) AccentAmber.copy(alpha = 0.2f) else AccentCyan.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(10.dp),
+              ) {
+                Text(
+                  text = if (isUnpack) "Unpack" else "Bookmarked",
+                  fontSize = 9.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = if (isUnpack) AccentAmber else AccentCyan,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+            }
+          }
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Surface(
+              onClick = onBookmark,
+              color = ObsidianCard,
+              shape = RoundedCornerShape(8.dp),
+              border = BorderStroke(1.dp, ObsidianBorder),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Bookmark,
+                contentDescription = "Bookmark segment",
+                tint = if (bookmarks.any { it.attribute != "Unpack" }) AccentCyan else TextSecondary,
+                modifier = Modifier
+                  .padding(horizontal = 6.dp, vertical = 3.dp)
+                  .size(13.dp),
+              )
+            }
+            Surface(
+              onClick = onUnpack,
+              color = AccentAmber.copy(alpha = 0.14f),
+              shape = RoundedCornerShape(8.dp),
+            ) {
+              Text(
+                text = "Unpack",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AccentAmber,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              )
+            }
           }
         }
         Spacer(Modifier.height(4.dp))
@@ -937,12 +1042,16 @@ private fun TransportControlsBar(
 @Composable
 private fun ReorderableNextUpList(
   episodes: List<EpisodeRecord>,
+  allEpisodes: List<EpisodeRecord> = emptyList(),
+  playedEpisodeIds: Set<String> = emptySet(),
+  bookmarksByEpisode: Map<String, List<EpisodeBookmark>> = emptyMap(),
   selectedEpisodeId: String?,
   transcribingEpisodeId: String?,
   transcribeProgressPct: Int,
   isLoading: Boolean,
   onSelectEpisode: (EpisodeRecord) -> Unit,
   onReorder: (Int, Int) -> Unit,
+  onOpenListeningSummary: (EpisodeRecord) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var draggingIndex by remember { mutableStateOf<Int?>(null) }
@@ -1099,9 +1208,183 @@ private fun ReorderableNextUpList(
             }
           }
         }
+
+        // Listened To section with Listening Summary button on the right
+        val listenedList = allEpisodes.filter { ep ->
+          ep.id in playedEpisodeIds || bookmarksByEpisode[ep.id].orEmpty().isNotEmpty()
+        }
+        if (listenedList.isNotEmpty()) {
+          item(key = "listened-to-header") {
+            Spacer(Modifier.height(10.dp))
+            Text(
+              text = "Listened To",
+              fontSize = 15.sp,
+              fontWeight = FontWeight.Bold,
+              color = AccentCyan,
+            )
+          }
+          itemsIndexed(listenedList, key = { _, ep -> "listened-${ep.id}" }) { _, ep ->
+            val bms = bookmarksByEpisode[ep.id].orEmpty()
+            val qCount = bms.count { it.attribute == "Unpack" }
+            Surface(
+              color = ObsidianSurface,
+              shape = RoundedCornerShape(16.dp),
+              border = BorderStroke(1.dp, ObsidianBorder),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = ep.title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = "${ep.podcastTitle} · ${bms.size} bookmarks · $qCount Q&A",
+                    fontSize = 11.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                  )
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                  onClick = { onOpenListeningSummary(ep) },
+                  color = AccentAmber.copy(alpha = 0.16f),
+                  shape = RoundedCornerShape(12.dp),
+                  border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.45f)),
+                ) {
+                  Text(
+                    text = "Summary",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AccentAmber,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
       }
     }
   }
+}
+
+@Composable
+private fun ListeningSummaryDialog(
+  episode: EpisodeRecord,
+  data: ListeningSummaryResponse?,
+  isLoading: Boolean,
+  isGenerating: Boolean,
+  onSummarize: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var expandedId by remember { mutableStateOf<String?>(null) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    containerColor = ObsidianSurface,
+    titleContentColor = TextPrimary,
+    textContentColor = TextSecondary,
+    title = {
+      Column {
+        Text("Listening Summary", fontSize = 12.sp, color = AccentAmber, fontWeight = FontWeight.Bold)
+        Text(episode.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+      }
+    },
+    text = {
+      if (isLoading) {
+        Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+          CircularProgressIndicator(color = AccentCyan)
+        }
+      } else {
+        LazyColumn(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          item {
+            Text(
+              text = "Listened: ${data?.lastListenedAt?.take(16)?.replace('T', ' ') ?: "Recorded"} · " +
+                "${((data?.listenedSec ?: 0L) / 60L)}m · ${data?.questionCount ?: 0} Q&A",
+              fontSize = 12.sp,
+              color = AccentCyan,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+          val bms = data?.bookmarks.orEmpty()
+          itemsIndexed(bms) { _, bm ->
+            val isUnpack = bm.attribute == "Unpack"
+            val isExpanded = expandedId == bm.id
+            Surface(
+              onClick = { if (isUnpack) expandedId = if (isExpanded) null else bm.id },
+              color = ObsidianCard,
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, if (isUnpack) AccentAmber.copy(alpha = 0.45f) else ObsidianBorder),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                  text = "${formatTimeMs(bm.timestampMs)} · ${bm.attribute}",
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = if (isUnpack) AccentAmber else AccentCyan,
+                )
+                if (!bm.question.isNullOrBlank()) {
+                  Text(bm.question, fontSize = 12.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                } else if (!bm.segmentText.isNullOrBlank()) {
+                  Text(bm.segmentText, fontSize = 11.sp, color = TextSecondary, maxLines = 2)
+                }
+                if (isUnpack && isExpanded && !bm.response.isNullOrBlank()) {
+                  Spacer(Modifier.height(6.dp))
+                  Text(bm.response, fontSize = 12.sp, color = TextSecondary)
+                }
+              }
+            }
+          }
+          val summary = data?.summary
+          if (summary != null) {
+            item {
+              Surface(
+                color = AccentIndigo.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, AccentIndigo.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                  Text(summary.verdictLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AccentAmber)
+                  Text("Thesis: ${summary.thesis}", fontSize = 12.sp, color = TextPrimary)
+                  Text("Perspective Shift: ${summary.perspectiveShift}", fontSize = 12.sp, color = TextSecondary)
+                  Text(summary.verdictExplanation, fontSize = 12.sp, color = TextSecondary)
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onSummarize,
+        enabled = !isGenerating && !isLoading,
+        colors = ButtonDefaults.buttonColors(containerColor = AccentAmber, contentColor = ObsidianBg),
+      ) {
+        Text(if (isGenerating) "Summarizing..." else "Summarize", fontWeight = FontWeight.Bold)
+      }
+    },
+    dismissButton = {
+      OutlinedButton(onClick = onDismiss) {
+        Text("Close", color = TextPrimary)
+      }
+    },
+  )
 }
 
 @Composable

@@ -13,6 +13,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { ArgueMessage, EpisodeRecord } from "@/lib/types";
+import type { EpisodeBookmark } from "@/lib/bookmark-store";
 import { formatTimeMs } from "@/lib/time";
 import {
   VoiceSettings,
@@ -27,6 +28,7 @@ interface PauseAndUnpackDrawerProps {
   onMessagesChange: React.Dispatch<React.SetStateAction<ArgueMessage[]>>;
   voiceSettings: VoiceSettings;
   onEnsurePodcastPaused?: () => void;
+  onBookmarkCreated?: (bookmark: EpisodeBookmark) => void;
   onClose: () => void;
   onResumeWithRewind: () => void;
 }
@@ -128,6 +130,7 @@ export function PauseAndUnpackDrawer({
   onMessagesChange,
   voiceSettings,
   onEnsurePodcastPaused,
+  onBookmarkCreated,
   onClose,
   onResumeWithRewind,
 }: PauseAndUnpackDrawerProps) {
@@ -359,7 +362,12 @@ export function PauseAndUnpackDrawer({
               mode?: string;
               model?: string;
               error?: string;
+              bookmark?: EpisodeBookmark;
             };
+
+            if (parsed.bookmark && onBookmarkCreated) {
+              onBookmarkCreated(parsed.bookmark);
+            }
 
             if (parsed.mode) {
               setActiveModeLabel(

@@ -1,6 +1,8 @@
 import { NextRequest } from "next/server";
 import { GoogleGenAI } from "@google/genai";
+import { createBookmark } from "@/lib/bookmark-store";
 import { episodeStore } from "@/lib/store";
+import { resolveRequestUserEmail } from "@/lib/user-library";
 import {
   buildDemoSparringResponse,
   extractLocalWindow,
@@ -67,6 +69,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const userEmail = await resolveRequestUserEmail(request);
   const episode = await episodeStore.getById(episodeId);
   if (!episode) {
     return new Response(JSON.stringify({ error: `Episode "${episodeId}" not found.` }), {
@@ -76,6 +79,12 @@ export async function POST(request: NextRequest) {
   }
 
   const localWindow = extractLocalWindow(episode.segments, currentTimestampMs, 90_000);
+  const activeSegment =
+    episode.segments.find(
+      (s) => currentTimestampMs >= s.startMs && currentTimestampMs < s.endMs
+    ) ||
+    localWindow[localWindow.length - 1] ||
+    episode.segments[0];
   const fullTranscriptText =
     episode.segments.length > 0
       ? formatSegmentsForPrompt(episode.segments)
@@ -100,32 +109,35 @@ Episode: ${episode.title}
 ${fullTranscriptText}`;
 
   const stream = createSseStream(async (send) => {
+    let fullResponseText = "";
+    let usedModel = modelName;
+
     if (!apiKey) {
       // Local demo mode: stream realistic analytical response without requiring external API keys
-      send({ mode: "demo", model: "local-demo" });
+      usedModel = "local-demo";
+      send({ mode: "demo", model: usedModel });
       const fullText = buildDemoSparringResponse(episode, currentTimestampMs, userMessage);
+      fullResponseText = fullText;
       const tokens = fullText.split(/(\s+)/);
       for (const token of tokens) {
         send({ delta: token });
         await new Promise((r) => setTimeout(r, 14));
       }
-      return;
-    }
+    } else {
+      send({ mode: "gemini", model: modelName });
+      const ai = new GoogleGenAI({ apiKey });
 
-    send({ mode: "gemini", model: modelName });
-    const ai = new GoogleGenAI({ apiKey });
+      const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
 
-    const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
+      for (const msg of history.slice(-10)) {
+        if (!msg?.content) continue;
+        contents.push({
+          role: msg.role === "assistant" ? "model" : "user",
+          parts: [{ text: msg.content }],
+        });
+      }
 
-    for (const msg of history.slice(-10)) {
-      if (!msg?.content) continue;
-      contents.push({
-        role: msg.role === "assistant" ? "model" : "user",
-        parts: [{ text: msg.content }],
-      });
-    }
-
-    const currentTurnPrompt = `=== LISTENER PAUSE CONTEXT ===
+      const currentTurnPrompt = `=== LISTENER PAUSE CONTEXT ===
 Paused at: ${formatTimeMs(currentTimestampMs)} (${Math.round(currentTimestampMs)}ms)
 Immediate 90-second preceding window:
 ${localWindowText}
@@ -133,24 +145,48 @@ ${localWindowText}
 === LISTENER QUESTION ===
 ${userMessage.trim()}`;
 
-    contents.push({
-      role: "user",
-      parts: [{ text: currentTurnPrompt }],
-    });
+      contents.push({
+        role: "user",
+        parts: [{ text: currentTurnPrompt }],
+      });
 
-    const responseStream = await ai.models.generateContentStream({
-      model: modelName,
-      contents,
-      config: {
-        systemInstruction: staticSystemInstruction,
-        temperature: 0.7,
-      },
-    });
+      const responseStream = await ai.models.generateContentStream({
+        model: modelName,
+        contents,
+        config: {
+          systemInstruction: staticSystemInstruction,
+          temperature: 0.7,
+        },
+      });
 
-    for await (const chunk of responseStream) {
-      const text = chunk.text;
-      if (text) {
-        send({ delta: text });
+      for await (const chunk of responseStream) {
+        const text = chunk.text;
+        if (text) {
+          fullResponseText += text;
+          send({ delta: text });
+        }
+      }
+    }
+
+    // Automatically bookmark this Unpack location with the Question & Agent Response
+    if (userEmail && fullResponseText.trim()) {
+      try {
+        const bookmark = await createBookmark({
+          userEmail,
+          episodeId: episode.id,
+          podcastTitle: episode.podcastTitle,
+          episodeTitle: episode.title,
+          artworkUrl: episode.artworkUrl,
+          timestampMs: currentTimestampMs,
+          segmentText: activeSegment?.text,
+          attribute: "Unpack",
+          question: userMessage.trim(),
+          response: fullResponseText.trim(),
+          model: usedModel,
+        });
+        send({ bookmark });
+      } catch (err) {
+        console.warn("[unpack] Failed to auto-save Unpack bookmark:", err);
       }
     }
   });

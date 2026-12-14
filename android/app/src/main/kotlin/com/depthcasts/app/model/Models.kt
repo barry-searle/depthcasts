@@ -106,6 +106,74 @@ data class PlaybackUpdateRequest(
   val transcriptAutoScroll: Boolean? = null,
 )
 
+@Serializable
+data class EpisodeBookmark(
+  val id: String = "",
+  val episodeId: String = "",
+  val podcastTitle: String = "",
+  val episodeTitle: String = "",
+  val timestampMs: Long = 0L,
+  val segmentText: String? = null,
+  val attribute: String = "Bookmark",
+  val question: String? = null,
+  val response: String? = null,
+  val createdAt: String = "",
+)
+
+@Serializable
+data class BookmarksResponse(
+  val bookmarks: List<EpisodeBookmark> = emptyList(),
+)
+
+@Serializable
+data class CreateBookmarkRequest(
+  val episodeId: String,
+  val podcastTitle: String,
+  val episodeTitle: String,
+  val artworkUrl: String? = null,
+  val timestampMs: Long,
+  val segmentText: String? = null,
+  val attribute: String = "Bookmark",
+)
+
+@Serializable
+data class CreateBookmarkResponse(
+  val bookmark: EpisodeBookmark? = null,
+)
+
+@Serializable
+data class ListeningSummaryResult(
+  val episodeId: String = "",
+  val podcastTitle: String = "",
+  val episodeTitle: String = "",
+  val thesis: String = "",
+  val perspectiveShift: String = "",
+  val verdict: String = "nuanced",
+  val verdictLabel: String = "",
+  val verdictExplanation: String = "",
+  val generatedAt: String = "",
+)
+
+@Serializable
+data class ListeningSummaryResponse(
+  val episodeId: String = "",
+  val podcastTitle: String = "",
+  val episodeTitle: String = "",
+  val lastListenedAt: String? = null,
+  val completedAt: String? = null,
+  val listenedSec: Long = 0L,
+  val durationSec: Long = 0L,
+  val questionCount: Int = 0,
+  val bookmarkCount: Int = 0,
+  val bookmarks: List<EpisodeBookmark> = emptyList(),
+  val summary: ListeningSummaryResult? = null,
+)
+
+@Serializable
+data class GenerateSummaryResponse(
+  val summary: ListeningSummaryResult? = null,
+)
+
 enum class PlayerLayoutMode(val label: String) {
   Artwork("Artwork"),
   Transcript("Transcript"),

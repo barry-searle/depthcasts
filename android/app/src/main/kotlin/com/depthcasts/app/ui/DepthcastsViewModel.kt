@@ -12,8 +12,11 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.depthcasts.app.model.AppTab
+import com.depthcasts.app.model.CreateBookmarkRequest
+import com.depthcasts.app.model.EpisodeBookmark
 import com.depthcasts.app.model.EpisodePlaybackProgress
 import com.depthcasts.app.model.EpisodeRecord
+import com.depthcasts.app.model.ListeningSummaryResponse
 import com.depthcasts.app.model.MobileUser
 import com.depthcasts.app.model.PlaybackUpdateRequest
 import com.depthcasts.app.model.PlayerLayoutMode
@@ -42,6 +45,11 @@ data class DepthcastsUiState(
   val episodes: List<EpisodeRecord> = emptyList(),
   val nextUpQueue: List<EpisodeRecord> = emptyList(),
   val playedEpisodeIds: Set<String> = emptySet(),
+  val bookmarksByEpisode: Map<String, List<EpisodeBookmark>> = emptyMap(),
+  val summaryEpisode: EpisodeRecord? = null,
+  val summaryData: ListeningSummaryResponse? = null,
+  val isLoadingSummary: Boolean = false,
+  val isGeneratingSummary: Boolean = false,
   val transcribingEpisodeId: String? = null,
   val transcribeProgressPct: Int = 0,
   val selectedEpisode: EpisodeRecord? = null,
@@ -226,6 +234,8 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       runCatching { api.fetchEpisodes() }
         .onSuccess { list ->
           val playbackState = runCatching { api.fetchPlaybackState() }.getOrNull()
+          val allBookmarks = runCatching { api.fetchBookmarks() }.getOrDefault(emptyList())
+          val groupedBookmarks = allBookmarks.groupBy { it.episodeId }
           if (playbackState != null) {
             cloudProgressByEpisode.putAll(playbackState.progressByEpisode)
           }
@@ -261,6 +271,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               episodes = list,
               nextUpQueue = mergedQueue,
               playedEpisodeIds = playbackState?.playedEpisodeIds?.toSet() ?: it.playedEpisodeIds,
+              bookmarksByEpisode = groupedBookmarks,
               transcriptAutoScroll = cloudAutoScroll ?: it.transcriptAutoScroll,
               selectedEpisode = nextSelected,
               positionMs = if (current == null) restoredPosMs else it.positionMs,
@@ -495,6 +506,68 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     _uiState.update { it.copy(transcriptAutoScroll = next) }
     viewModelScope.launch {
       runCatching { api.savePlaybackState(PlaybackUpdateRequest(transcriptAutoScroll = next)) }
+    }
+  }
+
+  fun addBookmark(timestampMs: Long, segmentText: String? = null) {
+    val ep = _uiState.value.selectedEpisode ?: return
+    viewModelScope.launch {
+      val created = runCatching {
+        api.createBookmark(
+          CreateBookmarkRequest(
+            episodeId = ep.id,
+            podcastTitle = ep.podcastTitle,
+            episodeTitle = ep.title,
+            artworkUrl = ep.artworkUrl,
+            timestampMs = timestampMs,
+            segmentText = segmentText,
+            attribute = "Bookmark",
+          ),
+        )
+      }.getOrNull()
+      if (created != null) {
+        _uiState.update { state ->
+          val existing = state.bookmarksByEpisode[ep.id].orEmpty()
+          val updated = (existing + created).sortedBy { it.timestampMs }
+          state.copy(
+            bookmarksByEpisode = state.bookmarksByEpisode + (ep.id to updated),
+            statusMessage = "Bookmarked at ${com.depthcasts.app.model.formatTimeMs(timestampMs)}",
+          )
+        }
+      }
+    }
+  }
+
+  fun openListeningSummary(episode: EpisodeRecord) {
+    _uiState.update {
+      it.copy(summaryEpisode = episode, summaryData = null, isLoadingSummary = true)
+    }
+    viewModelScope.launch {
+      val data = runCatching { api.fetchListeningSummary(episode.id) }.getOrNull()
+      _uiState.update {
+        it.copy(summaryData = data, isLoadingSummary = false)
+      }
+    }
+  }
+
+  fun closeListeningSummary() {
+    _uiState.update {
+      it.copy(summaryEpisode = null, summaryData = null, isLoadingSummary = false, isGeneratingSummary = false)
+    }
+  }
+
+  fun generateListeningSummary(forceRefresh: Boolean = false) {
+    val ep = _uiState.value.summaryEpisode ?: return
+    _uiState.update { it.copy(isGeneratingSummary = true) }
+    viewModelScope.launch {
+      val result = runCatching { api.generateListeningSummary(ep.id, forceRefresh) }.getOrNull()
+      _uiState.update { state ->
+        val nextData = state.summaryData?.copy(summary = result)
+        state.copy(
+          summaryData = nextData,
+          isGeneratingSummary = false,
+        )
+      }
     }
   }
 

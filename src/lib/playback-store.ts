@@ -19,6 +19,11 @@ export interface EpisodePlaybackProgress {
   positionMs: number;
   durationMs?: number;
   playbackRate?: number;
+  listenedSec?: number;
+  firstListenedAt?: string;
+  lastListenedAt?: string;
+  completed?: boolean;
+  completedAt?: string;
   updatedAt: string;
 }
 
@@ -126,19 +131,41 @@ export async function updateUserPlaybackState(
   const now = new Date().toISOString();
   const current = await getUserPlaybackState(email);
 
+  const addedSec =
+    typeof patch.addListeningSec === "number" && Number.isFinite(patch.addListeningSec)
+      ? Math.max(0, Math.min(300, Math.round(patch.addListeningSec)))
+      : 0;
+
   const nextProgress = { ...current.progressByEpisode };
-  if (patch.episodeId && typeof patch.positionMs === "number" && Number.isFinite(patch.positionMs)) {
-    nextProgress[patch.episodeId] = {
-      episodeId: patch.episodeId,
-      positionMs: Math.max(0, Math.round(patch.positionMs)),
-      ...(typeof patch.durationMs === "number" && patch.durationMs > 0
-        ? { durationMs: Math.round(patch.durationMs) }
-        : {}),
-      ...(typeof patch.playbackRate === "number" && patch.playbackRate > 0
-        ? { playbackRate: patch.playbackRate }
-        : {}),
-      updatedAt: now,
-    };
+  if (patch.episodeId) {
+    const existingEp = current.progressByEpisode[patch.episodeId];
+    const hasPos = typeof patch.positionMs === "number" && Number.isFinite(patch.positionMs);
+    if (hasPos || addedSec > 0 || patch.completed || patch.markPlayedEpisodeId === patch.episodeId) {
+      nextProgress[patch.episodeId] = {
+        ...existingEp,
+        episodeId: patch.episodeId,
+        positionMs: hasPos
+          ? Math.max(0, Math.round(patch.positionMs!))
+          : existingEp?.positionMs || 0,
+        ...(typeof patch.durationMs === "number" && patch.durationMs > 0
+          ? { durationMs: Math.round(patch.durationMs) }
+          : existingEp?.durationMs
+            ? { durationMs: existingEp.durationMs }
+            : {}),
+        ...(typeof patch.playbackRate === "number" && patch.playbackRate > 0
+          ? { playbackRate: patch.playbackRate }
+          : existingEp?.playbackRate
+            ? { playbackRate: existingEp.playbackRate }
+            : {}),
+        listenedSec: (existingEp?.listenedSec || 0) + addedSec,
+        firstListenedAt: existingEp?.firstListenedAt || now,
+        lastListenedAt: now,
+        ...(patch.completed || patch.markPlayedEpisodeId === patch.episodeId
+          ? { completed: true, completedAt: existingEp?.completedAt || now }
+          : {}),
+        updatedAt: now,
+      };
+    }
   }
 
   // Track user's personal episode library IDs
@@ -153,11 +180,6 @@ export async function updateUserPlaybackState(
   const playedSet = new Set<string>(current.playedEpisodeIds || []);
   if (patch.markPlayedEpisodeId) playedSet.add(patch.markPlayedEpisodeId);
   if (patch.completed && patch.episodeId) playedSet.add(patch.episodeId);
-
-  const addedSec =
-    typeof patch.addListeningSec === "number" && Number.isFinite(patch.addListeningSec)
-      ? Math.max(0, Math.min(300, Math.round(patch.addListeningSec)))
-      : 0;
 
   const nextState: UserPlaybackState = {
     lastEpisodeId: patch.lastEpisodeId || patch.episodeId || current.lastEpisodeId,

@@ -25,11 +25,14 @@ import {
   Eye,
   LocateFixed,
   Loader2,
+  Bookmark,
 } from "lucide-react";
 import { ArgueMessage, EpisodeRecord, TranscriptSegment } from "@/lib/types";
+import type { EpisodeBookmark } from "@/lib/bookmark-store";
 import type { SentimentMatch } from "@/app/api/sentiment/route";
 import type { InsightHighlight } from "@/app/api/highlights/route";
 import type { FollowedPodcast } from "@/lib/following-store";
+import { formatTimeMs } from "@/lib/time";
 import { useCast } from "@/lib/use-cast";
 import {
   loadTranscriptAutoScroll,
@@ -41,11 +44,12 @@ import { FollowingView } from "./FollowingView";
 import { PlaylistsView } from "./PlaylistsView";
 import { ProfileView } from "./ProfileView";
 import { SentimentView } from "./SentimentView";
-import { NextUpView, QueueItem } from "./NextUpView";
+import { ListenedEpisodeEntry, NextUpView, QueueItem } from "./NextUpView";
 import { SettingsView } from "./SettingsView";
 import { TranscriptView } from "./TranscriptView";
 import { AudioPlayerBar } from "./AudioPlayerBar";
 import { PauseAndUnpackDrawer } from "./PauseAndUnpackDrawer";
+import { ListeningSummaryModal } from "./ListeningSummaryModal";
 import {
   DEFAULT_VOICE_SETTINGS,
   VoiceSettings,
@@ -112,8 +116,37 @@ export function DepthcastsApp({
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const isProcessingQueueRef = useRef(false);
   const activeTranscribeAbortRef = useRef<{ episodeId: string; controller: AbortController } | null>(null);
-  const cloudProgressRef = useRef<Record<string, { positionMs: number; updatedAt?: string }>>({});
+  const cloudProgressRef = useRef<
+    Record<
+      string,
+      {
+        positionMs: number;
+        listenedSec?: number;
+        firstListenedAt?: string;
+        lastListenedAt?: string;
+        completed?: boolean;
+        updatedAt?: string;
+      }
+    >
+  >({});
+  const [episodeProgressMap, setEpisodeProgressMap] = useState<
+    Record<
+      string,
+      {
+        positionMs: number;
+        listenedSec?: number;
+        lastListenedAt?: string;
+        completed?: boolean;
+        updatedAt?: string;
+      }
+    >
+  >({});
   const [playedEpisodeIds, setPlayedEpisodeIds] = useState<Set<string>>(new Set());
+  const [bookmarksByEpisode, setBookmarksByEpisode] = useState<Record<string, EpisodeBookmark[]>>(
+    {}
+  );
+  const [bookmarkToast, setBookmarkToast] = useState<string | null>(null);
+  const [summaryEpisode, setSummaryEpisode] = useState<EpisodeRecord | null>(null);
   const [totalListeningSec, setTotalListeningSec] = useState<number>(0);
   const [cloudUnpackCount, setCloudUnpackCount] = useState<number>(0);
   const unflushedListeningSecRef = useRef<number>(0);
@@ -164,10 +197,17 @@ export function DepthcastsApp({
           : payload;
 
       if (body.episodeId && typeof body.positionMs === "number") {
-        cloudProgressRef.current[body.episodeId] = {
+        const prevProg = cloudProgressRef.current[body.episodeId];
+        const nextProg = {
+          ...prevProg,
           positionMs: body.positionMs,
+          listenedSec: (prevProg?.listenedSec || 0) + mergedListeningSec,
+          lastListenedAt: new Date(now).toISOString(),
+          ...(body.completed ? { completed: true } : {}),
           updatedAt: new Date(now).toISOString(),
         };
+        cloudProgressRef.current[body.episodeId] = nextProg;
+        setEpisodeProgressMap((prev) => ({ ...prev, [body.episodeId!]: nextProg }));
       }
 
       fetch("/api/playback", {
@@ -378,13 +418,24 @@ export function DepthcastsApp({
               durationSec?: number;
               pubDate?: string;
             }>;
-            progressByEpisode?: Record<string, { positionMs: number; updatedAt?: string }>;
+            progressByEpisode?: Record<
+              string,
+              {
+                positionMs: number;
+                listenedSec?: number;
+                firstListenedAt?: string;
+                lastListenedAt?: string;
+                completed?: boolean;
+                updatedAt?: string;
+              }
+            >;
           };
         };
         if (cancelled || !data.state) return;
 
         const prog = data.state.progressByEpisode || {};
         cloudProgressRef.current = prog;
+        setEpisodeProgressMap(prog);
         if (Array.isArray(data.state.playedEpisodeIds)) {
           setPlayedEpisodeIds(new Set(data.state.playedEpisodeIds));
         }
@@ -1105,6 +1156,76 @@ export function DepthcastsApp({
     );
   }, []);
 
+  // Load user's saved bookmarks (and Unpack Q&A bookmarks) on mount
+  useEffect(() => {
+    fetch("/api/bookmarks")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data?.bookmarks)) return;
+        const grouped: Record<string, EpisodeBookmark[]> = {};
+        for (const bm of data.bookmarks as EpisodeBookmark[]) {
+          if (!grouped[bm.episodeId]) grouped[bm.episodeId] = [];
+          grouped[bm.episodeId].push(bm);
+        }
+        setBookmarksByEpisode(grouped);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleBookmarkCreated = useCallback((bm: EpisodeBookmark) => {
+    setBookmarksByEpisode((prev) => {
+      const existing = prev[bm.episodeId] || [];
+      if (existing.some((x) => x.id === bm.id)) return prev;
+      return {
+        ...prev,
+        [bm.episodeId]: [...existing, bm].sort((a, b) => a.timestampMs - b.timestampMs),
+      };
+    });
+  }, []);
+
+  const handleAddBookmark = useCallback(
+    async (timestampMs: number, segmentText?: string) => {
+      try {
+        const res = await fetch("/api/bookmarks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            episodeId: activeEpisode.id,
+            podcastTitle: activeEpisode.podcastTitle,
+            episodeTitle: activeEpisode.title,
+            artworkUrl: activeEpisode.artworkUrl,
+            timestampMs,
+            segmentText,
+            attribute: "Bookmark",
+          }),
+        });
+        const data = (await res.json()) as { bookmark?: EpisodeBookmark };
+        if (res.ok && data.bookmark) {
+          handleBookmarkCreated(data.bookmark);
+          setBookmarkToast(`Bookmarked at ${formatTimeMs(timestampMs)}`);
+          setTimeout(() => setBookmarkToast(null), 2600);
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [activeEpisode.artworkUrl, activeEpisode.id, activeEpisode.podcastTitle, activeEpisode.title, handleBookmarkCreated]
+  );
+
+  const handleDeleteBookmark = useCallback(
+    async (bookmarkId: string) => {
+      setBookmarksByEpisode((prev) => ({
+        ...prev,
+        [activeEpisode.id]: (prev[activeEpisode.id] || []).filter((b) => b.id !== bookmarkId),
+      }));
+      fetch(
+        `/api/bookmarks?id=${encodeURIComponent(bookmarkId)}&episodeId=${encodeURIComponent(activeEpisode.id)}`,
+        { method: "DELETE" }
+      ).catch(() => {});
+    },
+    [activeEpisode.id]
+  );
+
   // Load followed podcasts on mount
   useEffect(() => {
     fetch("/api/following")
@@ -1690,6 +1811,24 @@ export function DepthcastsApp({
               </div>
 
               <div className="ml-auto flex flex-wrap items-center gap-2">
+                {bookmarkToast && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200">
+                    <Bookmark className="h-3 w-3 fill-current" />
+                    {bookmarkToast}
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleAddBookmark(currentTimeMs)}
+                  title={`Bookmark current moment (${formatTimeMs(currentTimeMs)})`}
+                  aria-label="Bookmark current moment"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/20"
+                >
+                  <Bookmark className="h-3.5 w-3.5" />
+                  <span>Bookmark</span>
+                </button>
+
                 {playerLayout !== "artwork" && activeEpisode.segments.length > 0 && (
                   <>
                     <button
@@ -1874,6 +2013,27 @@ export function DepthcastsApp({
               setActiveEpisode(ep);
               setActiveTab("sentiment");
             }}
+            listenedEpisodes={episodes
+              .map((ep): ListenedEpisodeEntry | null => {
+                const prog = episodeProgressMap[ep.id] || cloudProgressRef.current[ep.id];
+                const bms = bookmarksByEpisode[ep.id] || [];
+                const isPlayed = playedEpisodeIds.has(ep.id) || Boolean(prog?.completed);
+                const listenedSec =
+                  prog?.listenedSec ||
+                  (prog?.positionMs ? Math.round(prog.positionMs / 1000) : 0);
+                if (!isPlayed && listenedSec <= 0 && bms.length === 0) return null;
+                return {
+                  episode: ep,
+                  lastListenedAt: prog?.lastListenedAt || prog?.updatedAt || bms[bms.length - 1]?.createdAt,
+                  listenedSec,
+                  bookmarkCount: bms.length,
+                  questionCount: bms.filter((b) => b.attribute === "Unpack").length,
+                  isPlayed,
+                };
+              })
+              .filter((x): x is ListenedEpisodeEntry => Boolean(x))
+              .sort((a, b) => (b.lastListenedAt || "").localeCompare(a.lastListenedAt || ""))}
+            onOpenListeningSummary={(ep) => setSummaryEpisode(ep)}
           />
         ) : activeTab === "sentiment" ? (
           <SentimentView
@@ -2040,6 +2200,9 @@ export function DepthcastsApp({
                   autoFollow={transcriptAutoScroll}
                   onToggleAutoFollow={toggleTranscriptAutoScroll}
                   hideTopControls
+                  bookmarks={bookmarksByEpisode[activeEpisode.id] || []}
+                  onAddBookmark={handleAddBookmark}
+                  onDeleteBookmark={handleDeleteBookmark}
                   sentimentData={sentimentByEpisode[activeEpisode.id]}
                   insightHighlights={highlightsByEpisode[activeEpisode.id] || []}
                   loadingHighlights={loadingHighlights}
@@ -2087,11 +2250,19 @@ export function DepthcastsApp({
         onMessagesChange={setCurrentEpisodeMessages}
         voiceSettings={voiceSettings}
         onEnsurePodcastPaused={ensurePodcastPaused}
+        onBookmarkCreated={handleBookmarkCreated}
         onClose={() => {
           isArgueOpenRef.current = false;
           setIsArgueOpen(false);
         }}
         onResumeWithRewind={handleResumeWithRewind}
+      />
+
+      {/* Post-Listening Summary Modal (when listened, time taken, Q&A bookmarks, thesis & perspective shift) */}
+      <ListeningSummaryModal
+        episode={summaryEpisode}
+        onClose={() => setSummaryEpisode(null)}
+        onJumpToTimestamp={(ep, ms) => handleSelectEpisode(ep, ms)}
       />
     </div>
   );

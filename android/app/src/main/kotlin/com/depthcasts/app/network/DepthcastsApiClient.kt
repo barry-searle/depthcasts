@@ -1,8 +1,15 @@
 package com.depthcasts.app.network
 
 import com.depthcasts.app.BuildConfig
+import com.depthcasts.app.model.BookmarksResponse
+import com.depthcasts.app.model.CreateBookmarkRequest
+import com.depthcasts.app.model.CreateBookmarkResponse
+import com.depthcasts.app.model.EpisodeBookmark
 import com.depthcasts.app.model.EpisodeRecord
 import com.depthcasts.app.model.EpisodesResponse
+import com.depthcasts.app.model.GenerateSummaryResponse
+import com.depthcasts.app.model.ListeningSummaryResponse
+import com.depthcasts.app.model.ListeningSummaryResult
 import com.depthcasts.app.model.MobileAuthRequest
 import com.depthcasts.app.model.MobileAuthResponse
 import com.depthcasts.app.model.PlaybackStateResponse
@@ -170,6 +177,64 @@ class DepthcastsApiClient(
       .build()
 
     client.newCall(req).execute().use { /* fire-and-forget sync */ }
+  }
+
+  suspend fun fetchBookmarks(): List<EpisodeBookmark> = withContext(Dispatchers.IO) {
+    val req = Request.Builder()
+      .url("$baseUrl/api/bookmarks")
+      .withAuth()
+      .get()
+      .build()
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) return@withContext emptyList()
+      json.decodeFromString(BookmarksResponse.serializer(), text).bookmarks
+    }
+  }
+
+  suspend fun createBookmark(body: CreateBookmarkRequest): EpisodeBookmark? = withContext(Dispatchers.IO) {
+    val bodyStr = json.encodeToString(CreateBookmarkRequest.serializer(), body)
+    val req = Request.Builder()
+      .url("$baseUrl/api/bookmarks")
+      .withAuth()
+      .post(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) return@withContext null
+      json.decodeFromString(CreateBookmarkResponse.serializer(), text).bookmark
+    }
+  }
+
+  suspend fun fetchListeningSummary(episodeId: String): ListeningSummaryResponse? =
+    withContext(Dispatchers.IO) {
+      val req = Request.Builder()
+        .url("$baseUrl/api/listening-summary?episodeId=$episodeId")
+        .withAuth()
+        .get()
+        .build()
+      client.newCall(req).execute().use { res ->
+        val text = res.body?.string().orEmpty()
+        if (!res.isSuccessful) return@withContext null
+        json.decodeFromString(ListeningSummaryResponse.serializer(), text)
+      }
+    }
+
+  suspend fun generateListeningSummary(
+    episodeId: String,
+    forceRefresh: Boolean = false,
+  ): ListeningSummaryResult? = withContext(Dispatchers.IO) {
+    val bodyStr = """{"episodeId":"$episodeId","forceRefresh":$forceRefresh}"""
+    val req = Request.Builder()
+      .url("$baseUrl/api/listening-summary")
+      .withAuth()
+      .post(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) return@withContext null
+      json.decodeFromString(GenerateSummaryResponse.serializer(), text).summary
+    }
   }
 
   /**
