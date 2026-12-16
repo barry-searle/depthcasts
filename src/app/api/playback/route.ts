@@ -40,6 +40,10 @@ export async function PUT(request: NextRequest) {
       markPlayedEpisodeId?: string;
       completed?: boolean;
       addListeningSec?: number;
+      sessionDate?: string;
+      sessionEnded?: boolean;
+      podcastTitle?: string;
+      episodeTitle?: string;
       incrementUnpackCount?: boolean;
       transcriptAutoScroll?: boolean;
     };

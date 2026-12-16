@@ -3,6 +3,7 @@ import { Storage } from "@google-cloud/storage";
 import type { CloudEpisodeMetadata } from "./cloud-transcript-store";
 import { CLOUD_TTS_VOICES } from "./voice-settings";
 import { hashUserId, purgeUserBookmarksFromMemory } from "./bookmark-store";
+import { purgeUserListeningHistoryFromMemory } from "./listening-history-store";
 
 const PROJECT_ID =
   process.env.GCP_PROJECT_ID?.trim() ||
@@ -251,8 +252,9 @@ export async function deleteUser(email: string): Promise<DeleteUserReport> {
   // Recursively delete `users/<email>` and EVERY subcollection (`sync`, `followed_podcasts`, `podcasts/*/bookmarks`, etc.)
   await firestore.recursiveDelete(userDocRef);
 
-  // Clear in-process bookmark & listening summary caches
+  // Clear in-process bookmark, listening-history & summary caches
   purgeUserBookmarksFromMemory(normalized);
+  purgeUserListeningHistoryFromMemory(normalized);
 
   return {
     email: normalized,

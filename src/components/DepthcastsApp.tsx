@@ -78,6 +78,13 @@ interface DepthcastsAppProps {
 const SPEED_STEPS = [1, 1.25, 1.5, 1.75, 2, 2.5];
 const RESUME_REWIND_MS = 5000;
 
+function getLocalDateKey(d = new Date()): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -151,6 +158,8 @@ export function DepthcastsApp({
   const [cloudUnpackCount, setCloudUnpackCount] = useState<number>(0);
   const unflushedListeningSecRef = useRef<number>(0);
   const lastCloudSyncAtRef = useRef<number>(0);
+  const activeEpisodeRef = useRef<EpisodeRecord>(activeEpisode);
+  activeEpisodeRef.current = activeEpisode;
 
   const syncPlaybackToCloud = useCallback(
     (
@@ -164,6 +173,10 @@ export function DepthcastsApp({
         addLibraryEpisodeId?: string;
         removeLibraryEpisodeId?: string;
         addListeningSec?: number;
+        sessionDate?: string;
+        sessionEnded?: boolean;
+        podcastTitle?: string;
+        episodeTitle?: string;
         incrementUnpackCount?: boolean;
         transcriptAutoScroll?: boolean;
         lastEpisodeId?: string;
@@ -191,10 +204,21 @@ export function DepthcastsApp({
         unflushedListeningSecRef.current = 0;
       }
 
-      const body =
-        mergedListeningSec > 0
-          ? { ...payload, addListeningSec: mergedListeningSec }
-          : payload;
+      const activeEp = activeEpisodeRef.current;
+      const metadataFields =
+        payload.episodeId && payload.episodeId === activeEp?.id
+          ? {
+              podcastTitle: payload.podcastTitle || activeEp.podcastTitle,
+              episodeTitle: payload.episodeTitle || activeEp.title,
+            }
+          : {};
+
+      const body = {
+        ...payload,
+        ...metadataFields,
+        sessionDate: payload.sessionDate || getLocalDateKey(),
+        ...(mergedListeningSec > 0 ? { addListeningSec: mergedListeningSec } : {}),
+      };
 
       if (body.episodeId && typeof body.positionMs === "number") {
         const prevProg = cloudProgressRef.current[body.episodeId];
@@ -526,7 +550,8 @@ export function DepthcastsApp({
 
     const onPageHide = () => {
       const audio = audioRef.current;
-      if (!audio || !activeEpisode) return;
+      const ep = activeEpisodeRef.current;
+      if (!audio || !ep) return;
       const ms = Math.round(audio.currentTime * 1000);
       const pendingSec = unflushedListeningSecRef.current;
       if (ms <= 0 && pendingSec <= 0) return;
@@ -537,11 +562,15 @@ export function DepthcastsApp({
           new Blob(
             [
               JSON.stringify({
-                episodeId: activeEpisode.id,
-                lastEpisodeId: activeEpisode.id,
+                episodeId: ep.id,
+                podcastTitle: ep.podcastTitle,
+                episodeTitle: ep.title,
+                lastEpisodeId: ep.id,
                 positionMs: ms,
                 durationMs: Math.round((audio.duration || 0) * 1000),
                 playbackRate: audio.playbackRate,
+                sessionDate: getLocalDateKey(),
+                sessionEnded: true,
                 ...(pendingSec > 0 ? { addListeningSec: pendingSec } : {}),
               }),
             ],
@@ -1080,6 +1109,7 @@ export function DepthcastsApp({
         positionMs: finalDur,
         durationMs: finalDur,
         completed: true,
+        sessionEnded: true,
         markPlayedEpisodeId: epId,
         lastEpisodeId: nextEp?.id || epId,
         ...queueSync,
@@ -1095,6 +1125,24 @@ export function DepthcastsApp({
 
   const handleEpisodeEnded = useCallback(() => {
     setIsPlaying(false);
+    const audio = audioRef.current;
+    const finalDur =
+      (audio && Number.isFinite(audio.duration) && audio.duration > 0
+        ? Math.round(audio.duration * 1000)
+        : durationMs) || Math.round((activeEpisode.durationSec || 0) * 1000);
+
+    syncPlaybackToCloud(
+      {
+        episodeId: activeEpisode.id,
+        positionMs: finalDur,
+        durationMs: finalDur,
+        completed: true,
+        sessionEnded: true,
+        lastEpisodeId: activeEpisode.id,
+      },
+      true
+    );
+
     if (queue.length === 0) return;
 
     const currentIdx = queue.findIndex((q) => q.episodeId === activeEpisode.id);
@@ -1116,7 +1164,7 @@ export function DepthcastsApp({
         audio.play().catch(() => {});
       }
     }, 150);
-  }, [activeEpisode.id, queue]);
+  }, [activeEpisode.durationSec, activeEpisode.id, durationMs, queue, syncPlaybackToCloud]);
 
   const handleDeleteFromLibrary = useCallback(
     async (episodeId: string) => {
@@ -1523,6 +1571,26 @@ export function DepthcastsApp({
     const canonical = upsertEpisodeInState(ep);
     const selected = existing ? { ...existing, ...canonical, id: existing.id } : canonical;
 
+    // If switching away from another episode, flush its listening session & furthest point first
+    if (!isSameEpisodeClient(selected, activeEpisode)) {
+      const audio = audioRef.current;
+      const prevMs = audio ? Math.round(audio.currentTime * 1000) : currentTimeMs;
+      if (prevMs > 0 || unflushedListeningSecRef.current > 0) {
+        syncPlaybackToCloud(
+          {
+            episodeId: activeEpisode.id,
+            podcastTitle: activeEpisode.podcastTitle,
+            episodeTitle: activeEpisode.title,
+            positionMs: prevMs,
+            durationMs,
+            playbackRate,
+            sessionEnded: true,
+          },
+          true
+        );
+      }
+    }
+
     if (isSameEpisodeClient(selected, activeEpisode) && typeof targetSeekMs === "number") {
       seekToMs(targetSeekMs);
     } else if (typeof targetSeekMs === "number") {
@@ -1642,6 +1710,7 @@ export function DepthcastsApp({
               positionMs: ms,
               durationMs: Math.round((e.currentTarget.duration || 0) * 1000),
               playbackRate,
+              sessionEnded: true,
             },
             true
           );

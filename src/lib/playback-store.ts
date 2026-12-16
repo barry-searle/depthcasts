@@ -1,5 +1,6 @@
 import { Firestore } from "@google-cloud/firestore";
 import { normalizeEmail } from "./admin-store";
+import { recordDailyListeningSession } from "./listening-history-store";
 
 const PROJECT_ID =
   process.env.GCP_PROJECT_ID?.trim() ||
@@ -17,6 +18,7 @@ function getDb(): Firestore {
 export interface EpisodePlaybackProgress {
   episodeId: string;
   positionMs: number;
+  furthestPositionMs?: number;
   durationMs?: number;
   playbackRate?: number;
   listenedSec?: number;
@@ -123,6 +125,10 @@ export async function updateUserPlaybackState(
     markPlayedEpisodeId?: string;
     completed?: boolean;
     addListeningSec?: number;
+    sessionDate?: string;
+    sessionEnded?: boolean;
+    podcastTitle?: string;
+    episodeTitle?: string;
     incrementUnpackCount?: boolean;
     transcriptAutoScroll?: boolean;
   }
@@ -140,13 +146,20 @@ export async function updateUserPlaybackState(
   if (patch.episodeId) {
     const existingEp = current.progressByEpisode[patch.episodeId];
     const hasPos = typeof patch.positionMs === "number" && Number.isFinite(patch.positionMs);
-    if (hasPos || addedSec > 0 || patch.completed || patch.markPlayedEpisodeId === patch.episodeId) {
+    if (hasPos || addedSec > 0 || patch.completed || patch.markPlayedEpisodeId === patch.episodeId || patch.sessionEnded) {
+      const nextPosMs = hasPos
+        ? Math.max(0, Math.round(patch.positionMs!))
+        : existingEp?.positionMs || 0;
+      const nextFurthestMs = Math.max(
+        existingEp?.furthestPositionMs || 0,
+        existingEp?.positionMs || 0,
+        nextPosMs
+      );
       nextProgress[patch.episodeId] = {
         ...existingEp,
         episodeId: patch.episodeId,
-        positionMs: hasPos
-          ? Math.max(0, Math.round(patch.positionMs!))
-          : existingEp?.positionMs || 0,
+        positionMs: nextPosMs,
+        furthestPositionMs: nextFurthestMs,
         ...(typeof patch.durationMs === "number" && patch.durationMs > 0
           ? { durationMs: Math.round(patch.durationMs) }
           : existingEp?.durationMs
@@ -199,5 +212,29 @@ export async function updateUserPlaybackState(
   };
 
   await ref.set(nextState, { merge: true });
+
+  // Persist per-day listening minutes and furthest point reached in Firestore
+  // under `users/<email>/podcasts/<podcastKey>/daily_listening/<YYYY-MM-DD>`
+  if (
+    patch.episodeId &&
+    (addedSec > 0 ||
+      patch.sessionEnded ||
+      patch.completed ||
+      (typeof patch.positionMs === "number" && patch.positionMs > 0))
+  ) {
+    const epProgress = nextProgress[patch.episodeId];
+    await recordDailyListeningSession({
+      userEmail: email,
+      episodeId: patch.episodeId,
+      podcastTitle: patch.podcastTitle,
+      episodeTitle: patch.episodeTitle,
+      positionMs: epProgress?.furthestPositionMs || patch.positionMs,
+      durationMs: patch.durationMs || epProgress?.durationMs,
+      addedListeningSec: addedSec,
+      sessionDate: patch.sessionDate,
+      sessionEnded: Boolean(patch.sessionEnded || patch.completed),
+    });
+  }
+
   return nextState;
 }

@@ -8,6 +8,7 @@ import {
   listUserBookmarks,
   saveListeningSummary,
 } from "@/lib/bookmark-store";
+import { getEpisodeListeningHistory } from "@/lib/listening-history-store";
 import { getUserPlaybackState } from "@/lib/playback-store";
 import { episodeStore } from "@/lib/store";
 import { formatTimeMs } from "@/lib/time";
@@ -113,32 +114,52 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "`episodeId` query param is required." }, { status: 400 });
   }
 
-  const [episode, playback, bookmarks, podcastHotspotData, savedSummary] = await Promise.all([
-    episodeStore.getById(episodeId),
-    getUserPlaybackState(email),
-    listUserBookmarks(email, episodeId),
-    listPodcastHotspots(episodeId),
-    getSavedListeningSummary(email, episodeId),
-  ]);
+  const [episode, playback, bookmarks, podcastHotspotData, savedSummary, listeningHistory] =
+    await Promise.all([
+      episodeStore.getById(episodeId),
+      getUserPlaybackState(email),
+      listUserBookmarks(email, episodeId),
+      listPodcastHotspots(episodeId),
+      getSavedListeningSummary(email, episodeId),
+      getEpisodeListeningHistory(email, episodeId),
+    ]);
 
   const progress = playback.progressByEpisode[episodeId];
   const unpacks = bookmarks.filter((b) => b.attribute === "Unpack");
+  const furthestPositionMs = Math.max(
+    listeningHistory.furthestPositionMs || 0,
+    progress?.furthestPositionMs || 0,
+    progress?.positionMs || 0
+  );
+  const listenedSec = Math.max(
+    listeningHistory.totalListenedSec || 0,
+    progress?.listenedSec || 0,
+    Math.round((progress?.positionMs || 0) / 1000)
+  );
 
   return NextResponse.json({
     episodeId,
     podcastTitle: episode?.podcastTitle || bookmarks[0]?.podcastTitle || "Podcast",
     episodeTitle: episode?.title || bookmarks[0]?.episodeTitle || "Episode",
     artworkUrl: episode?.artworkUrl || bookmarks[0]?.artworkUrl,
-    firstListenedAt: progress?.firstListenedAt || bookmarks[0]?.createdAt || null,
-    lastListenedAt: progress?.lastListenedAt || progress?.updatedAt || bookmarks[bookmarks.length - 1]?.createdAt || null,
+    firstListenedAt:
+      listeningHistory.firstListenedAt ||
+      progress?.firstListenedAt ||
+      bookmarks[0]?.createdAt ||
+      null,
+    lastListenedAt:
+      listeningHistory.lastListenedAt ||
+      progress?.lastListenedAt ||
+      progress?.updatedAt ||
+      bookmarks[bookmarks.length - 1]?.createdAt ||
+      null,
     completedAt: progress?.completedAt || null,
-    listenedSec:
-      progress?.listenedSec ||
-      Math.round((progress?.positionMs || 0) / 1000) ||
-      0,
+    furthestPositionMs,
+    listenedSec,
     durationSec:
       episode?.durationSec ||
       (progress?.durationMs ? Math.round(progress.durationMs / 1000) : 0),
+    dailyListening: listeningHistory.dailyListening,
     questionCount: unpacks.length,
     bookmarkCount: bookmarks.length,
     bookmarks,
