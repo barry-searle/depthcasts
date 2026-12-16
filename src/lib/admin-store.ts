@@ -1,7 +1,8 @@
-import { Firestore } from "@google-cloud/firestore";
+import { DocumentReference, Firestore } from "@google-cloud/firestore";
 import { Storage } from "@google-cloud/storage";
 import type { CloudEpisodeMetadata } from "./cloud-transcript-store";
 import { CLOUD_TTS_VOICES } from "./voice-settings";
+import { hashUserId, purgeUserBookmarksFromMemory } from "./bookmark-store";
 
 const PROJECT_ID =
   process.env.GCP_PROJECT_ID?.trim() ||
@@ -170,9 +171,97 @@ export async function upsertUser(params: {
   return record;
 }
 
-export async function deleteUser(email: string): Promise<void> {
+export interface DeleteUserReport {
+  email: string;
+  deletedProfile: boolean;
+  deletedPlaybackDocs: number;
+  deletedFollowedPodcasts: number;
+  deletedPodcastRecords: number;
+  deletedBookmarks: number;
+}
+
+/**
+ * Completely deletes a user and ALL of their data across Firestore:
+ * - Profile document (`users/<email>`)
+ * - Listening history, queue, library, stats (`users/<email>/sync/*`)
+ * - Followed podcasts (`users/<email>/followed_podcasts/*`)
+ * - User podcast records, cached summaries, and bookmarks (`users/<email>/podcasts/*`)
+ * - Top-level `bookmarks` docs referencing this user (by email or deterministic userHash)
+ * - Cross-user `podcast_bookmarks/<podcastKey>/bookmarks/<id>` entries created by this user
+ * - In-memory bookmark/summary caches
+ */
+export async function deleteUser(email: string): Promise<DeleteUserReport> {
   const normalized = normalizeEmail(email);
-  await getDb().collection("users").doc(normalized).delete();
+  const userHash = hashUserId(normalized);
+  const firestore = getDb();
+  const userDocRef = firestore.collection("users").doc(normalized);
+
+  // Gather counts and cross-collection bookmark references before recursive delete
+  const [userSnap, syncSnap, followedSnap, userPodcastsSnap, topEmailBmsSnap, topHashBmsSnap] =
+    await Promise.all([
+      userDocRef.get(),
+      userDocRef.collection("sync").get(),
+      userDocRef.collection("followed_podcasts").get(),
+      userDocRef.collection("podcasts").get(),
+      firestore.collection("bookmarks").where("userEmail", "==", normalized).get(),
+      firestore.collection("bookmarks").where("userHash", "==", userHash).get(),
+    ]);
+
+  // Collect every bookmark ID + podcastKey to delete from top-level `bookmarks` and `podcast_bookmarks`
+  const bookmarkRefsToDelete = new Map<string, { id: string; podcastKey?: string }>();
+
+  for (const doc of [...topEmailBmsSnap.docs, ...topHashBmsSnap.docs]) {
+    const data = doc.data() as { podcastKey?: string } | undefined;
+    bookmarkRefsToDelete.set(doc.id, { id: doc.id, podcastKey: data?.podcastKey });
+  }
+
+  // Also inspect nested `users/<email>/podcasts/<podcastKey>/bookmarks/*`
+  for (const podDoc of userPodcastsSnap.docs) {
+    const nestedSnap = await podDoc.ref.collection("bookmarks").get();
+    for (const bmDoc of nestedSnap.docs) {
+      if (!bookmarkRefsToDelete.has(bmDoc.id)) {
+        bookmarkRefsToDelete.set(bmDoc.id, { id: bmDoc.id, podcastKey: podDoc.id });
+      }
+    }
+  }
+
+  // Delete top-level `bookmarks/<id>` and `podcast_bookmarks/<podcastKey>/bookmarks/<id>` in chunks of 400 ops
+  const deleteTargets: DocumentReference[] = [];
+  for (const bm of bookmarkRefsToDelete.values()) {
+    deleteTargets.push(firestore.collection("bookmarks").doc(bm.id));
+    if (bm.podcastKey) {
+      deleteTargets.push(
+        firestore
+          .collection("podcast_bookmarks")
+          .doc(bm.podcastKey)
+          .collection("bookmarks")
+          .doc(bm.id)
+      );
+    }
+  }
+
+  for (let i = 0; i < deleteTargets.length; i += 400) {
+    const batch = firestore.batch();
+    for (const ref of deleteTargets.slice(i, i + 400)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+
+  // Recursively delete `users/<email>` and EVERY subcollection (`sync`, `followed_podcasts`, `podcasts/*/bookmarks`, etc.)
+  await firestore.recursiveDelete(userDocRef);
+
+  // Clear in-process bookmark & listening summary caches
+  purgeUserBookmarksFromMemory(normalized);
+
+  return {
+    email: normalized,
+    deletedProfile: userSnap.exists,
+    deletedPlaybackDocs: syncSnap.size,
+    deletedFollowedPodcasts: followedSnap.size,
+    deletedPodcastRecords: userPodcastsSnap.size,
+    deletedBookmarks: bookmarkRefsToDelete.size,
+  };
 }
 
 export async function getWhisperPoolConfig(): Promise<WhisperPoolConfig> {

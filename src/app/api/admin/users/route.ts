@@ -107,6 +107,11 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
-  await deleteUser(email);
-  return NextResponse.json({ deleted: email });
+  try {
+    const report = await deleteUser(email);
+    return NextResponse.json({ deleted: email, report });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Failed to delete user.";
+    return NextResponse.json({ error: msg }, { status: 500 });
+  }
 }

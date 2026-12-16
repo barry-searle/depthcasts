@@ -103,6 +103,8 @@ export function AdminConsole({
   const [newName, setNewName] = useState("");
   const [newLevel, setNewLevel] = useState<UserLevel>("user");
   const [savingUser, setSavingUser] = useState(false);
+  const [confirmDeleteEmail, setConfirmDeleteEmail] = useState<string | null>(null);
+  const [deletingEmail, setDeletingEmail] = useState<string | null>(null);
   const [userNotice, setUserNotice] = useState<string | null>(null);
 
   // Whisper pool tab state
@@ -412,16 +414,37 @@ export function AdminConsole({
   }
 
   async function handleDeleteUser(email: string) {
+    setDeletingEmail(email);
     setUserNotice(null);
-    const res = await fetch(`/api/admin/users?email=${encodeURIComponent(email)}`, {
-      method: "DELETE",
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setUserNotice(data.error || "Failed to delete user.");
-      return;
+    try {
+      const res = await fetch(`/api/admin/users?email=${encodeURIComponent(email)}`, {
+        method: "DELETE",
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        deleted?: string;
+        report?: {
+          deletedPlaybackDocs?: number;
+          deletedFollowedPodcasts?: number;
+          deletedBookmarks?: number;
+        };
+      };
+      if (!res.ok) {
+        setUserNotice(data.error || "Failed to delete user.");
+        return;
+      }
+      setConfirmDeleteEmail(null);
+      const r = data.report;
+      const details = r
+        ? ` Removed profile, listening history & queue (${r.deletedPlaybackDocs || 0} sync doc${r.deletedPlaybackDocs === 1 ? "" : "s"}), ${r.deletedFollowedPodcasts || 0} followed show${r.deletedFollowedPodcasts === 1 ? "" : "s"}, and ${r.deletedBookmarks || 0} bookmark/Q&A record${r.deletedBookmarks === 1 ? "" : "s"}.`
+        : "";
+      setUserNotice(`Permanently deleted ${email}.${details}`);
+      await loadUsers();
+    } catch (err) {
+      setUserNotice(err instanceof Error ? err.message : "Failed to delete user.");
+    } finally {
+      setDeletingEmail(null);
     }
-    await loadUsers();
   }
 
   async function handleSaveWhisperConfig(e: React.FormEvent) {
@@ -1299,22 +1322,53 @@ export function AdminConsole({
 
                       <button
                         type="button"
-                        disabled={u.email === user.email}
+                        disabled={u.email === user.email || deletingEmail === u.email}
                         onClick={() => handleToggleUserLevel(u)}
                         className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-200 hover:bg-white/10 disabled:opacity-40"
                       >
                         Make {u.level === "admin" ? "user" : "admin"}
                       </button>
 
-                      <button
-                        type="button"
-                        disabled={u.email === user.email}
-                        onClick={() => handleDeleteUser(u.email)}
-                        aria-label={`Remove ${u.email}`}
-                        className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-30"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {confirmDeleteEmail === u.email ? (
+                        <div className="flex items-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/15 px-2 py-1">
+                          <span className="text-[11px] font-medium text-rose-100">
+                            Purge profile, queue &amp; history?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={deletingEmail === u.email}
+                            onClick={() => handleDeleteUser(u.email)}
+                            className="inline-flex items-center gap-1 rounded-md bg-rose-500 px-2 py-0.5 text-[11px] font-bold text-white hover:bg-rose-400 disabled:opacity-50"
+                          >
+                            {deletingEmail === u.email ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3 w-3" />
+                            )}
+                            Confirm Delete
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingEmail === u.email}
+                            onClick={() => setConfirmDeleteEmail(null)}
+                            className="rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-slate-200 hover:bg-white/20"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={u.email === user.email || deletingEmail === u.email}
+                          onClick={() => setConfirmDeleteEmail(u.email)}
+                          aria-label={`Delete ${u.email}`}
+                          title="Permanently delete user, profile, queue, listening history, and bookmarks"
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-30"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

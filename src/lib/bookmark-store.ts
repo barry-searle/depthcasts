@@ -140,6 +140,31 @@ function summaryKey(email: string, podcastKey: string): string {
   return `${normalizeEmail(email)}::${podcastKey}`;
 }
 
+/**
+ * Purges any in-memory bookmark and listening-summary cache entries for a deleted user.
+ */
+export function purgeUserBookmarksFromMemory(email: string): number {
+  const normalized = normalizeEmail(email);
+  const targetHash = hashUserId(normalized);
+  let removed = 0;
+
+  for (const [id, bm] of memoryBookmarks.entries()) {
+    if (bm.userEmail === normalized || bm.userHash === targetHash) {
+      memoryBookmarks.delete(id);
+      removed += 1;
+    }
+  }
+
+  const prefix = `${normalized}::`;
+  for (const key of Array.from(memorySummaries.keys())) {
+    if (key.startsWith(prefix)) {
+      memorySummaries.delete(key);
+    }
+  }
+
+  return removed;
+}
+
 export async function createBookmark(input: {
   userEmail: string;
   episodeId: string;

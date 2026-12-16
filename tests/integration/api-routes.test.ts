@@ -26,6 +26,14 @@ vi.mock("@/lib/admin-store", async (importOriginal) => {
       }
       return null;
     }),
+    deleteUser: vi.fn(async (email: string) => ({
+      email,
+      deletedProfile: true,
+      deletedPlaybackDocs: 1,
+      deletedFollowedPodcasts: 2,
+      deletedPodcastRecords: 1,
+      deletedBookmarks: 3,
+    })),
   };
 });
 
@@ -73,6 +81,7 @@ vi.mock("@/lib/playback-store", () => {
 import { GET as getVoiceConfig } from "@/app/api/voice-config/route";
 import { POST as postTts } from "@/app/api/tts/route";
 import { GET as getPlayback, PUT as putPlayback } from "@/app/api/playback/route";
+import { DELETE as deleteAdminUser } from "@/app/api/admin/users/route";
 import { createSignedSessionToken } from "@/lib/admin-auth";
 
 describe("API integration routes", () => {
@@ -189,5 +198,39 @@ describe("API integration routes", () => {
     const data = await putRes.json();
     expect(data.state.playedEpisodeIds).toContain("ep-2");
     expect(data.state.nextUpOrder).toEqual(["ep-1"]);
+  });
+
+  it("DELETE /api/admin/users cascades full user purge for admin and blocks self-delete", async () => {
+    const adminToken = createSignedSessionToken("barry.searle@gmail.com", "Barry", "admin");
+
+    // Self-delete is rejected
+    const selfReq = new NextRequest(
+      "https://depthcasts.com/api/admin/users?email=barry.searle@gmail.com",
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }
+    );
+    const selfRes = await deleteAdminUser(selfReq);
+    expect(selfRes.status).toBe(400);
+
+    // Deleting a test user returns full purge report
+    const delReq = new NextRequest(
+      "https://depthcasts.com/api/admin/users?email=testuser@example.com",
+      {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${adminToken}` },
+      }
+    );
+    const delRes = await deleteAdminUser(delReq);
+    expect(delRes.status).toBe(200);
+    const delData = await delRes.json();
+    expect(delData.deleted).toBe("testuser@example.com");
+    expect(delData.report).toMatchObject({
+      deletedProfile: true,
+      deletedPlaybackDocs: 1,
+      deletedFollowedPodcasts: 2,
+      deletedBookmarks: 3,
+    });
   });
 });
