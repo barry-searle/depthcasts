@@ -83,25 +83,9 @@ export function AudioPlayerBar({
         </span>
       </div>
 
-      {/* Main Controls Row */}
-      <div
-        className={`flex items-center gap-2 ${
-          variant === "inline" ? "justify-center" : "justify-between"
-        }`}
-      >
-        {/* Episode mini title (docked bar on desktop/tablet) */}
-        {variant === "docked" && (
-          <div className="hidden min-w-0 flex-1 sm:block">
-            <p className="truncate text-xs font-semibold text-white">{episode.title}</p>
-            <p className="truncate text-[11px] text-slate-400">
-              {isCasting && castDeviceName
-                ? `Casting to ${castDeviceName}`
-                : episode.podcastTitle}
-            </p>
-          </div>
-        )}
-
-        {/* Transport Controls */}
+      {/* Main Controls Row: Transport controls on the left, Unpack + Mark as Played on the right */}
+      <div className="flex items-center justify-between gap-2">
+        {/* Left: Transport Controls (Speed, -15s, Play/Pause, +15s) */}
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           <button
             type="button"
@@ -147,12 +131,20 @@ export function AudioPlayerBar({
           </button>
         </div>
 
-        {/* Right Actions: Always-visible Unpack CTA + separated Mark as Played + Cast */}
-        <div
-          className={`flex shrink-0 items-center justify-end gap-1.5 sm:gap-2.5 ${
-            variant === "docked" ? "sm:flex-1" : "ml-1 sm:ml-3"
-          }`}
-        >
+        {/* Center (md+ only): Compact episode title without shifting left/right alignment */}
+        {variant === "docked" && (
+          <div className="hidden min-w-0 flex-1 px-4 text-center md:block">
+            <p className="truncate text-xs font-semibold text-white">{episode.title}</p>
+            <p className="truncate text-[11px] text-slate-400">
+              {isCasting && castDeviceName
+                ? `Casting to ${castDeviceName}`
+                : episode.podcastTitle}
+            </p>
+          </div>
+        )}
+
+        {/* Right: Always-visible Unpack CTA + separated Mark as Played + Cast */}
+        <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2.5">
           <button
             type="button"
             onClick={onPauseAndArgue}

@@ -582,19 +582,20 @@ private fun PlayerTabContent(
             }
           }
         }
-        Spacer(Modifier.height(16.dp))
-        TransportControlsBar(
-          positionMs = state.positionMs,
-          durationMs = state.durationMs,
-          isPlaying = state.isPlaying,
-          isPlayed = episode.id in state.playedEpisodeIds,
-          onTogglePlayPause = onTogglePlayPause,
-          onSkipSeconds = onSkipSeconds,
-          onSeekToMs = onSeekToMs,
-          onMarkAsPlayed = onMarkAsPlayed,
-          onOpenUnpack = { onOpenUnpack(null) },
-        )
       }
+
+      // Consistent bottom-docked transport bar (controls on left, Unpack & Mark as Played on right)
+      TransportControlsBar(
+        positionMs = state.positionMs,
+        durationMs = state.durationMs,
+        isPlaying = state.isPlaying,
+        isPlayed = episode.id in state.playedEpisodeIds,
+        onTogglePlayPause = onTogglePlayPause,
+        onSkipSeconds = onSkipSeconds,
+        onSeekToMs = onSeekToMs,
+        onMarkAsPlayed = onMarkAsPlayed,
+        onOpenUnpack = { onOpenUnpack(null) },
+      )
     } else {
       // Frozen Controls Bar directly above transcript/highlights list so Highlights & Auto-scroll stay reachable
       Row(

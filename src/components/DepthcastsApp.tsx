@@ -2061,8 +2061,8 @@ export function DepthcastsApp({
         ) : (
           <div className="space-y-4">
             {playerLayout === "artwork" ? (
-              /* Clean Centered Artwork + Inline Play Controls (Default) */
-              <section className="mx-auto flex min-h-[calc(100vh-11rem)] max-w-xl flex-col items-center justify-center rounded-3xl border border-white/10 bg-gradient-to-b from-indigo-500/10 via-white/[0.03] to-transparent px-4 py-8 text-center sm:px-8">
+              /* Clean Centered Artwork Hero — Play Controls stay pinned consistently at the bottom */
+              <section className="mx-auto flex min-h-[calc(100vh-18rem)] max-w-xl flex-col items-center justify-center rounded-3xl border border-white/10 bg-gradient-to-b from-indigo-500/10 via-white/[0.03] to-transparent px-4 py-8 pb-36 text-center sm:px-8">
                 <div className="relative">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
@@ -2086,26 +2086,11 @@ export function DepthcastsApp({
                 <h2 className="mt-1.5 max-w-lg text-lg font-bold text-white sm:text-2xl">
                   {activeEpisode.title}
                 </h2>
-
-                {/* Centered Play Controls directly below artwork */}
-                <AudioPlayerBar
-                  variant="inline"
-                  episode={activeEpisode}
-                  isPlaying={isPlaying}
-                  currentTimeMs={currentTimeMs}
-                  durationMs={durationMs}
-                  playbackRate={playbackRate}
-                  onTogglePlay={togglePlay}
-                  onSkipSeconds={skipSeconds}
-                  onSeekToMs={seekToMs}
-                  onCycleSpeed={cycleSpeed}
-                  onMarkAsPlayed={handleMarkAsPlayed}
-                  isPlayed={playedEpisodeIds.has(activeEpisode.id)}
-                  onPauseAndArgue={() => handlePauseAndArgue()}
-                  isCasting={isCasting}
-                  castDeviceName={castDeviceName}
-                  onCastClick={() => (isCasting ? stopCasting() : requestCast())}
-                />
+                {activeEpisode.description && (
+                  <p className="mt-2.5 line-clamp-3 max-w-md text-xs leading-relaxed text-slate-400 sm:text-sm">
+                    {activeEpisode.description}
+                  </p>
+                )}
               </section>
             ) : (
               /* Transcript, Highlights, or Split Layout — Player slides under at bottom of screen */
@@ -2220,10 +2205,10 @@ export function DepthcastsApp({
         )}
       </main>
 
-      {/* Bottom Docked Audio Player Bar — slides smoothly under Transcript / Highlights / Split & other tabs */}
+      {/* Persistent Bottom Docked Audio Player Bar — stays consistently pinned at the bottom across ALL views */}
       <AudioPlayerBar
         variant="docked"
-        visible={!(activeTab === "player" && playerLayout === "artwork")}
+        visible
         episode={activeEpisode}
         isPlaying={isPlaying}
         currentTimeMs={currentTimeMs}
