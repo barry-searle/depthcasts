@@ -20,7 +20,6 @@ import {
   FolderHeart,
   LayoutGrid,
   User,
-  SlidersHorizontal,
   Cast,
   Eye,
   LocateFixed,
@@ -50,6 +49,7 @@ import { TranscriptView } from "./TranscriptView";
 import { AudioPlayerBar } from "./AudioPlayerBar";
 import { PauseAndUnpackDrawer } from "./PauseAndUnpackDrawer";
 import { ListeningSummaryModal } from "./ListeningSummaryModal";
+import { IconTooltipButton } from "./IconTooltipButton";
 import {
   DEFAULT_VOICE_SETTINGS,
   VoiceSettings,
@@ -1561,15 +1561,15 @@ export function DepthcastsApp({
     });
   };
 
-  const navItems: Array<{ id: AppTab; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: "player", label: "Now Playing", icon: <Radio className="h-4 w-4" /> },
+  const leftNavItems: Array<{ id: AppTab; label: string; icon: React.ReactNode; badge?: number }> = [
+    { id: "player", label: "Player", icon: <Radio className="h-4 w-4" /> },
     {
       id: "following",
-      label: "Podcasts",
+      label: "Following",
       icon: <LayoutGrid className="h-4 w-4" />,
       badge: followedPodcasts.length > 0 ? followedPodcasts.length : undefined,
     },
-    { id: "playlists", label: "Playlists & Downloaded", icon: <FolderHeart className="h-4 w-4" /> },
+    { id: "playlists", label: "Playlists", icon: <FolderHeart className="h-4 w-4" /> },
     { id: "search", label: "Discover", icon: <Compass className="h-4 w-4" /> },
     {
       id: "next-up",
@@ -1577,13 +1577,12 @@ export function DepthcastsApp({
       icon: <ListMusic className="h-4 w-4" />,
       badge: queue.length > 0 ? queue.length : undefined,
     },
-    { id: "profile", label: "Profile & Analytics", icon: <User className="h-4 w-4" /> },
   ];
 
   const advancedNavItems: Array<{ id: AppTab; label: string; icon: React.ReactNode }> = [
+    { id: "settings", label: "Voice & Settings", icon: <Settings className="h-3.5 w-3.5" /> },
     { id: "sentiment", label: "Sentiment Analysis", icon: <Activity className="h-3.5 w-3.5" /> },
     { id: "library", label: "Feeds & Samples", icon: <Library className="h-3.5 w-3.5" /> },
-    { id: "settings", label: "Voice & Settings", icon: <Settings className="h-3.5 w-3.5" /> },
   ];
   const isAdvancedActive =
     activeTab === "sentiment" || activeTab === "library" || activeTab === "settings";
@@ -1652,131 +1651,151 @@ export function DepthcastsApp({
 
       {/* Top Sticky Header (+ Frozen Player Controls Toolbar when on Player tab) */}
       <header className="sticky top-0 z-30 border-b border-white/10 bg-[#090b10]/95 backdrop-blur-xl">
-        <div className="mx-auto max-w-5xl px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="mx-auto max-w-5xl space-y-2.5 px-4 py-2.5">
+          {/* Brand Row */}
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/icons/icon-192.png"
                 alt="Depthcasts"
-                className="h-9 w-9 rounded-xl object-cover shadow-lg shadow-indigo-500/25 ring-1 ring-white/15"
+                className="h-8 w-8 rounded-xl object-cover shadow-lg shadow-indigo-500/25 ring-1 ring-white/15"
               />
-              <div>
+              <div className="flex items-baseline gap-2">
                 <h1 className="text-base font-bold tracking-tight text-white">Depthcasts</h1>
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
                   <Sparkles className="h-3 w-3 text-amber-400" />
                   <span>{hasGeminiKey ? "Gemini Live" : "Local Demo Mode"}</span>
-                </div>
+                </span>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              {installPrompt && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await installPrompt.prompt();
-                    setInstallPrompt(null);
-                  }}
-                  className="hidden items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25 lg:inline-flex"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Install
-                </button>
-              )}
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await installPrompt.prompt();
+                  setInstallPrompt(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 transition hover:bg-indigo-500/25"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Install
+              </button>
+            )}
+          </div>
 
-              <nav className="relative flex items-center gap-1 rounded-2xl border border-white/10 bg-white/5 p-1">
-                {navItems.map((item) => (
-                  <React.Fragment key={item.id}>
-                    <button
-                      type="button"
-                      title={item.label}
-                      aria-label={item.label}
-                      onClick={() => {
-                        setActiveTab(item.id);
-                        setAdvancedMenuOpen(false);
-                        setViewMenuOpen(false);
-                      }}
-                      className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition ${
-                        activeTab === item.id
-                          ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/30"
-                          : "text-slate-400 hover:bg-white/10 hover:text-white"
-                      }`}
-                    >
-                      {item.icon}
-                      {item.badge !== undefined && (
-                        <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-bold text-slate-950">
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                    {item.id === "search" && (
+          {/* Full-width Navigation Bar: Left group (Player, Following, Playlists, Discover, Up Next) & Right group (Profile, Settings, Cast) */}
+          <nav
+            aria-label="Primary navigation"
+            className="flex w-full items-center justify-between gap-2"
+          >
+            {/* Left-justified Navigation Icons */}
+            <div className="flex items-center gap-1 rounded-2xl border border-white/10 bg-white/5 p-1">
+              {leftNavItems.map((item, idx) => (
+                <IconTooltipButton
+                  key={item.id}
+                  tooltip={item.label}
+                  align={idx === 0 ? "left" : "center"}
+                  badge={item.badge}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    setAdvancedMenuOpen(false);
+                    setViewMenuOpen(false);
+                  }}
+                  className={`relative flex h-8 w-8 items-center justify-center rounded-xl transition sm:h-9 sm:w-9 ${
+                    activeTab === item.id
+                      ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/30"
+                      : "text-slate-400 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  {item.icon}
+                </IconTooltipButton>
+              ))}
+            </div>
+
+            {/* Right-justified Icons: Profile -> Settings -> Cast (rightmost) */}
+            <div className="ml-auto flex items-center gap-1 rounded-2xl border border-white/10 bg-white/5 p-1">
+              {/* Profile (to the left of Settings) */}
+              <IconTooltipButton
+                tooltip="Profile"
+                ariaLabel="Profile & Analytics"
+                align="center"
+                onClick={() => {
+                  setActiveTab("profile");
+                  setAdvancedMenuOpen(false);
+                  setViewMenuOpen(false);
+                }}
+                className={`relative flex h-8 w-8 items-center justify-center rounded-xl transition sm:h-9 sm:w-9 ${
+                  activeTab === "profile"
+                    ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/30"
+                    : "text-slate-400 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <User className="h-4 w-4" />
+              </IconTooltipButton>
+
+              {/* Settings (immediately to the left of Cast) */}
+              <div className="relative">
+                <IconTooltipButton
+                  tooltip="Settings"
+                  ariaLabel="Settings & Tools"
+                  align="center"
+                  onClick={() => setAdvancedMenuOpen((o) => !o)}
+                  className={`relative flex h-8 w-8 items-center justify-center rounded-xl transition sm:h-9 sm:w-9 ${
+                    isAdvancedActive || advancedMenuOpen
+                      ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/30"
+                      : "text-slate-400 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <Settings className="h-4 w-4" />
+                </IconTooltipButton>
+
+                {advancedMenuOpen && (
+                  <div className="absolute right-0 z-40 mt-2 w-48 rounded-2xl border border-white/15 bg-[#121622] p-1.5 shadow-2xl">
+                    {advancedNavItems.map((adv) => (
                       <button
+                        key={adv.id}
                         type="button"
-                        title={
-                          isCasting && castDeviceName
-                            ? `Casting to ${castDeviceName} (click to disconnect)`
-                            : "Cast to device on network"
-                        }
-                        aria-label={isCasting ? "Disconnect Cast" : "Cast to device"}
-                        onClick={() => (isCasting ? stopCasting() : requestCast())}
-                        className={`relative flex h-9 w-9 items-center justify-center rounded-xl transition ${
-                          isCasting
-                            ? "bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50"
-                            : "text-slate-400 hover:bg-white/10 hover:text-white"
+                        onClick={() => {
+                          setActiveTab(adv.id);
+                          setAdvancedMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
+                          activeTab === adv.id
+                            ? "bg-indigo-500/25 text-white"
+                            : "text-slate-300 hover:bg-white/10 hover:text-white"
                         }`}
                       >
-                        <Cast className="h-4 w-4" />
-                        {isCasting && (
-                          <span className="absolute top-1.5 right-1.5 h-2 w-2 animate-pulse rounded-full bg-cyan-300" />
-                        )}
+                        {adv.icon}
+                        <span>{adv.label}</span>
                       </button>
-                    )}
-                  </React.Fragment>
-                ))}
+                    ))}
+                  </div>
+                )}
+              </div>
 
-                {/* Advanced square icon dropdown: Sentiment, Feeds & Samples, Voice & Settings */}
-                <div className="relative">
-                  <button
-                    type="button"
-                    title="Advanced (Sentiment, Feeds, Voice)"
-                    aria-label="Advanced"
-                    onClick={() => setAdvancedMenuOpen((o) => !o)}
-                    className={`flex h-9 w-9 items-center justify-center rounded-xl transition ${
-                      isAdvancedActive || advancedMenuOpen
-                        ? "bg-indigo-500 text-white shadow-md shadow-indigo-500/30"
-                        : "text-slate-400 hover:bg-white/10 hover:text-white"
-                    }`}
-                  >
-                    <SlidersHorizontal className="h-4 w-4" />
-                  </button>
-
-                  {advancedMenuOpen && (
-                    <div className="absolute right-0 z-40 mt-2 w-48 rounded-2xl border border-white/15 bg-[#121622] p-1.5 shadow-2xl">
-                      {advancedNavItems.map((adv) => (
-                        <button
-                          key={adv.id}
-                          type="button"
-                          onClick={() => {
-                            setActiveTab(adv.id);
-                            setAdvancedMenuOpen(false);
-                          }}
-                          className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition ${
-                            activeTab === adv.id
-                              ? "bg-indigo-500/25 text-white"
-                              : "text-slate-300 hover:bg-white/10 hover:text-white"
-                          }`}
-                        >
-                          {adv.icon}
-                          <span>{adv.label}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </nav>
+              {/* Cast (rightmost icon, right-justified) */}
+              <IconTooltipButton
+                tooltip={
+                  isCasting && castDeviceName
+                    ? `Casting to ${castDeviceName}`
+                    : "Cast"
+                }
+                ariaLabel={isCasting ? "Disconnect Cast" : "Cast to device"}
+                align="right"
+                pulseDot={isCasting}
+                onClick={() => (isCasting ? stopCasting() : requestCast())}
+                className={`relative flex h-8 w-8 items-center justify-center rounded-xl transition sm:h-9 sm:w-9 ${
+                  isCasting
+                    ? "bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50"
+                    : "text-slate-400 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <Cast className="h-4 w-4" />
+              </IconTooltipButton>
             </div>
-          </div>
+          </nav>
         </div>
 
         {/* Frozen Player Controls Bar: View dropdown + Show Highlights + Auto-scroll always pinned */}
