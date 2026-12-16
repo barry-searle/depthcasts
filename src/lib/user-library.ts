@@ -61,11 +61,15 @@ export async function getEpisodesForUser(userEmail: string): Promise<EpisodeReco
   for (const ep of SAMPLE_EPISODES) byId.set(ep.id, ep);
   for (const ep of allCached) byId.set(ep.id, ep);
 
-  const ownedIds = new Set<string>([
-    ...(playbackState.libraryEpisodeIds || []),
-    ...(playbackState.nextUpOrder || []),
-    ...(playbackState.lastEpisodeId ? [playbackState.lastEpisodeId] : []),
-  ]);
+  // Filter out the retired Ezra Klein placeholder stub so existing test users seamlessly get the real starter sample
+  const RETIRED_SAMPLE_IDS = new Set(["ezra-klein-de089b05"]);
+  const ownedIds = new Set<string>(
+    [
+      ...(playbackState.libraryEpisodeIds || []),
+      ...(playbackState.nextUpOrder || []),
+      ...(playbackState.lastEpisodeId ? [playbackState.lastEpisodeId] : []),
+    ].filter((id) => !RETIRED_SAMPLE_IDS.has(id))
+  );
 
   // If this is a brand-new non-admin user (or user with no saved episodes yet),
   // start them with the starter sample podcast only.

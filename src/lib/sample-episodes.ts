@@ -2,27 +2,6 @@ import { EpisodeRecord } from "./types";
 
 export const SAMPLE_EPISODES: EpisodeRecord[] = [
   {
-    id: "ezra-klein-de089b05",
-    guid: "de089b05-1a40-48c6-bb9a-a51873724e7d",
-    title: "We Outlawed Animal Cruelty. Except Where It’s Most Common.",
-    podcastTitle: "The Ezra Klein Show",
-    description:
-      "Most of us already know that the way we treat animals in industrial agriculture is wrong. In polls, Americans overwhelmingly find many standard factory farming practices unacceptable. For the annual December giving episode, Ezra speaks with Lewis Bollard about why the system persists and what actually works.",
-    pubDate: "2026-12-04T10:00:00Z",
-    durationSec: 4090,
-    artworkUrl:
-      "https://image.simplecastcdn.com/images/47913775-afcf-4643-935f-31f1dcc86cfb/6a0e5e15-04a3-47c8-9c50-2f2fe8e84437/3000x3000/teks-album-20art-3000px.jpg?aid=rss_feed",
-    audioUrl:
-      "https://dts.podtrac.com/redirect.mp3/pdst.fm/e/pfx.vpixl.com/6qj4J/pscrb.fm/rss/p/tracking.swap.fm/track/4jdbJYYRKqK96EGqOzQb/nyt.simplecastaudio.com/3026b665-46df-4d18-98e9-d1ce16bbb1df/episodes/aa2d4d63-8bb8-4122-be8d-9264bf671cfc/audio/128/default.mp3?aid=rss_feed&awCollectionId=3026b665-46df-4d18-98e9-d1ce16bbb1df&awEpisodeId=aa2d4d63-8bb8-4122-be8d-9264bf671cfc&feed=82FI35Px",
-    transcriptStatus: "whisper_required",
-    transcriptSource: "whisper_stub",
-    whisperFallbackMessage:
-      "The Ezra Klein Show RSS feed does not include a <podcast:transcript> tag and Happy Scribe's public page is not directly fetchable without an API key. Full audio playback works right now — add HAPPYSCRIBE_API_KEY (tried first) or WHISPER_FALLBACK_URL to .env.local to auto-generate synced timestamps.",
-    segments: [],
-    ingestedAt: "2026-12-04T10:00:00Z",
-    isSample: true,
-  },
-  {
     id: "sample-ai-moats-2026",
     guid: "intellicast:sample:ai-moats-2026",
     title: "Are Foundation Model Moats Already Dead?",

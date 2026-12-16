@@ -256,7 +256,7 @@ class LocalJsonEpisodeRepository implements EpisodeRepository {
   async getById(id: string): Promise<EpisodeRecord | null> {
     await this.hydrateFromCloudIfNeeded();
     const map = this.load();
-    return map.get(id) ?? null;
+    return map.get(id) ?? SAMPLE_EPISODES.find((s) => s.id === id) ?? null;
   }
 
   async findMatching(candidate: {
@@ -267,7 +267,11 @@ class LocalJsonEpisodeRepository implements EpisodeRepository {
   }): Promise<EpisodeRecord | null> {
     await this.hydrateFromCloudIfNeeded();
     const map = this.load();
-    return this.findInMap(map, candidate);
+    return (
+      this.findInMap(map, candidate) ??
+      SAMPLE_EPISODES.find((s) => isSameEpisode(s, candidate)) ??
+      null
+    );
   }
 
   async listAll(): Promise<EpisodeRecord[]> {

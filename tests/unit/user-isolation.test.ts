@@ -91,12 +91,31 @@ vi.mock("@/lib/playback-store", () => ({
 import { getEpisodesForUser } from "@/lib/user-library";
 
 describe("Per-user library isolation (Changelist 1.8)", () => {
-  it("gives a brand-new user strictly the starter sample podcast and none of Barry's episodes", async () => {
+  it("gives a brand-new user strictly the ready-to-unpack bundled starter sample podcast and none of Barry's episodes", async () => {
     const eps = await getEpisodesForUser("brandnew@example.com");
     expect(eps).toHaveLength(1);
+    expect(eps[0].id).toBe("sample-ai-moats-2026");
     expect(eps[0].id).toBe(SAMPLE_EPISODES[0].id);
+    expect(eps[0].transcriptStatus).toBe("ready");
+    expect(eps[0].segments.length).toBeGreaterThan(0);
     expect(eps.some((e) => e.id === BARRY_EPISODE.id)).toBe(false);
     expect(eps.some((e) => e.id === GABRIELA_EPISODE.id)).toBe(false);
+  });
+
+  it("migrates a user previously stuck on the retired ezra-klein-de089b05 stub to the starter sample", async () => {
+    playbackStateByEmail["legacytest@example.com"] = {
+      lastEpisodeId: "ezra-klein-de089b05",
+      libraryEpisodeIds: ["ezra-klein-de089b05"],
+      playedEpisodeIds: [],
+      totalListeningSec: 0,
+      unpackCount: 0,
+      progressByEpisode: {},
+      updatedAt: "2026-12-16T00:00:00.000Z",
+    };
+    const eps = await getEpisodesForUser("legacytest@example.com");
+    expect(eps).toHaveLength(1);
+    expect(eps[0].id).toBe("sample-ai-moats-2026");
+    expect(eps[0].segments.length).toBeGreaterThan(0);
   });
 
   it("isolates Gabriela's library from Barry's library", async () => {
