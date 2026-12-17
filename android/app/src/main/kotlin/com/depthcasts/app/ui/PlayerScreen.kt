@@ -929,7 +929,7 @@ private fun TransportControlsBar(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 18.dp, vertical = 12.dp),
+        .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
       val safeDuration = durationMs.coerceAtLeast(1L)
       val fraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
@@ -957,14 +957,22 @@ private fun TransportControlsBar(
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          IconButton(onClick = { onSkipSeconds(-15) }) {
-            Icon(Icons.Rounded.Replay10, contentDescription = "Rewind 15s", tint = TextPrimary)
+          IconButton(
+            onClick = { onSkipSeconds(-15) },
+            modifier = Modifier.size(52.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Replay10,
+              contentDescription = "Rewind 15s",
+              tint = TextPrimary,
+              modifier = Modifier.size(31.dp),
+            )
           }
-          Spacer(Modifier.width(4.dp))
+          Spacer(Modifier.width(2.dp))
           IconButton(
             onClick = onTogglePlayPause,
             modifier = Modifier
-              .size(52.dp)
+              .size(66.dp)
               .clip(CircleShape)
               .background(TextPrimary),
           ) {
@@ -972,45 +980,53 @@ private fun TransportControlsBar(
               imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
               contentDescription = if (isPlaying) "Pause" else "Play",
               tint = ObsidianBg,
-              modifier = Modifier.size(30.dp),
+              modifier = Modifier.size(39.dp),
             )
           }
-          Spacer(Modifier.width(4.dp))
-          IconButton(onClick = { onSkipSeconds(15) }) {
-            Icon(Icons.Rounded.Forward10, contentDescription = "Forward 15s", tint = TextPrimary)
+          Spacer(Modifier.width(2.dp))
+          IconButton(
+            onClick = { onSkipSeconds(15) },
+            modifier = Modifier.size(52.dp),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Forward10,
+              contentDescription = "Forward 15s",
+              tint = TextPrimary,
+              modifier = Modifier.size(31.dp),
+            )
           }
         }
 
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           Surface(
             onClick = onOpenUnpack,
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(26.dp),
             color = Color.Transparent,
           ) {
             Row(
               modifier = Modifier
                 .background(
                   Brush.horizontalGradient(listOf(AccentIndigo, AccentCyan)),
-                  shape = RoundedCornerShape(24.dp),
+                  shape = RoundedCornerShape(26.dp),
                 )
-                .padding(horizontal = 16.dp, vertical = 11.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = null,
                 tint = Color.White,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(22.dp),
               )
               Spacer(Modifier.width(6.dp))
               Text(
                 text = "Unpack",
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
+                fontSize = 16.sp,
                 maxLines = 1,
               )
             }
@@ -1019,18 +1035,18 @@ private fun TransportControlsBar(
           Surface(
             onClick = onMarkAsPlayed,
             color = if (isPlayed) AccentCyan.copy(alpha = 0.2f) else ObsidianCard,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             border = BorderStroke(1.dp, if (isPlayed) AccentCyan else ObsidianBorder),
           ) {
             Box(
-              modifier = Modifier.size(38.dp),
+              modifier = Modifier.size(50.dp),
               contentAlignment = Alignment.Center,
             ) {
               Icon(
                 imageVector = Icons.Rounded.DoneAll,
                 contentDescription = "Mark as played",
                 tint = if (isPlayed) AccentCyan else TextSecondary,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(24.dp),
               )
             }
           }
