@@ -6,6 +6,7 @@ import {
   requireUser,
 } from "./admin-auth";
 import { INITIAL_ADMIN_EMAIL, normalizeEmail } from "./admin-store";
+import { listFollowedPodcasts } from "./following-store";
 import { getUserPlaybackState } from "./playback-store";
 import { SAMPLE_EPISODES } from "./sample-episodes";
 import { episodeStore } from "./store";
@@ -114,4 +115,33 @@ export async function getEpisodesForUser(userEmail: string): Promise<EpisodeReco
   }
 
   return result;
+}
+
+/**
+ * Returns the user's episodes along with whether they are a brand-new listener
+ * (no followed podcasts, no queue, and no saved/played personal episodes yet)
+ * so first-time logins land straight on the Discover page.
+ */
+export async function getUserLandingState(userEmail: string): Promise<{
+  episodes: EpisodeRecord[];
+  isNewUser: boolean;
+}> {
+  const email = normalizeEmail(userEmail);
+  const [episodes, playbackState, followed] = await Promise.all([
+    getEpisodesForUser(email),
+    getUserPlaybackState(email),
+    listFollowedPodcasts(email).catch(() => []),
+  ]);
+
+  const RETIRED_SAMPLE_IDS = new Set(["ezra-klein-de089b05"]);
+  const ownedIds = [
+    ...(playbackState.libraryEpisodeIds || []),
+    ...(playbackState.nextUpOrder || []),
+    ...(playbackState.lastEpisodeId ? [playbackState.lastEpisodeId] : []),
+  ].filter((id) => !RETIRED_SAMPLE_IDS.has(id));
+
+  const onlySamples = episodes.length > 0 && episodes.every((e) => Boolean(e.isSample));
+  const isNewUser = ownedIds.length === 0 && followed.length === 0 && onlySamples;
+
+  return { episodes, isNewUser };
 }

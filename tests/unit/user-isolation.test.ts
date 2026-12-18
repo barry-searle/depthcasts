@@ -88,7 +88,16 @@ vi.mock("@/lib/playback-store", () => ({
   }),
 }));
 
-import { getEpisodesForUser } from "@/lib/user-library";
+vi.mock("@/lib/following-store", () => ({
+  listFollowedPodcasts: vi.fn(async (email: string) => {
+    if (email.toLowerCase() === "follower@example.com") {
+      return [{ id: "pod-1", feedUrl: "https://example.com/rss", title: "Test Show" }];
+    }
+    return [];
+  }),
+}));
+
+import { getEpisodesForUser, getUserLandingState } from "@/lib/user-library";
 
 describe("Per-user library isolation (Changelist 1.8)", () => {
   it("gives a brand-new user strictly the ready-to-unpack bundled starter sample podcast and none of Barry's episodes", async () => {
@@ -142,5 +151,16 @@ describe("Per-user library isolation (Changelist 1.8)", () => {
     expect(eps[0].id).toBe(BARRY_EPISODE.id);
     expect(eps[0].segments).toHaveLength(1);
     expect(eps[0].transcriptStatus).toBe("ready");
+  });
+
+  it("routes brand-new users straight to Discover and returning users to Player", async () => {
+    const newUserLanding = await getUserLandingState("brandnew@example.com");
+    expect(newUserLanding.isNewUser).toBe(true);
+
+    const returningWithEpisode = await getUserLandingState("gabriela.searle@gmail.com");
+    expect(returningWithEpisode.isNewUser).toBe(false);
+
+    const returningWithFollow = await getUserLandingState("follower@example.com");
+    expect(returningWithFollow.isNewUser).toBe(false);
   });
 });

@@ -1428,16 +1428,29 @@ export function DepthcastsApp({
     }
   }, []);
 
+  const currentTimeMsRef = useRef(currentTimeMs);
+  currentTimeMsRef.current = currentTimeMs;
+  const durationMsRef = useRef(durationMs);
+  durationMsRef.current = durationMs;
+
   const skipSeconds = useCallback(
     (deltaSec: number) => {
       const audio = audioRef.current;
-      const baseMs = audio ? audio.currentTime * 1000 : currentTimeMs;
-      const maxMs = audio && Number.isFinite(audio.duration) ? audio.duration * 1000 : durationMs;
+      const baseMs = audio ? audio.currentTime * 1000 : currentTimeMsRef.current;
+      const maxMs =
+        audio && Number.isFinite(audio.duration) && audio.duration > 0
+          ? audio.duration * 1000
+          : durationMsRef.current;
       const nextMs = Math.max(0, Math.min(maxMs, baseMs + deltaSec * 1000));
       seekToMs(nextMs);
     },
-    [currentTimeMs, durationMs, seekToMs]
+    [seekToMs]
   );
+
+  const skipSecondsRef = useRef(skipSeconds);
+  skipSecondsRef.current = skipSeconds;
+  const seekToMsRef = useRef(seekToMs);
+  seekToMsRef.current = seekToMs;
 
   const cycleSpeed = useCallback(() => {
     setPlaybackRate((prev) => {
@@ -1480,22 +1493,39 @@ export function DepthcastsApp({
     }
   }, [capturedTimestampMs, seekToMs]);
 
-  // Wire up the browser Media Session API for lock screen & car Bluetooth steering-wheel controls
+  // Helper to push current Media Session position state cleanly (only on state transitions, not 4x/sec ticks)
+  const syncMediaSessionPosition = useCallback(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (typeof navigator.mediaSession.setPositionState !== "function") return;
+    const audio = audioRef.current;
+    const rawDurationSec =
+      audio && Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : durationMsRef.current / 1000;
+    if (!Number.isFinite(rawDurationSec) || rawDurationSec <= 0) return;
+
+    const rawPositionSec =
+      audio && Number.isFinite(audio.currentTime)
+        ? audio.currentTime
+        : currentTimeMsRef.current / 1000;
+    const clampedPos = Math.max(0, Math.min(rawPositionSec, rawDurationSec));
+    const rate = audio?.playbackRate && audio.playbackRate > 0 ? audio.playbackRate : playbackRate;
+
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: rawDurationSec,
+        playbackRate: rate,
+        position: clampedPos,
+      });
+    } catch {
+      // Ignore transient invalid state while metadata loads
+    }
+  }, [playbackRate]);
+
+  // 1. Register Media Session action handlers ONCE on mount so Android SystemUI
+  //    notification shade (skip back/forward) & Wear OS / Pixel Watch never lose handlers!
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
-
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: activeEpisode.title,
-      artist: activeEpisode.podcastTitle,
-      album: "Depthcasts",
-      artwork: [
-        {
-          src: activeEpisode.artworkUrl || "/icons/icon-512.png",
-          sizes: "512x512",
-          type: activeEpisode.artworkUrl?.endsWith(".jpg") ? "image/jpeg" : "image/png",
-        },
-      ],
-    });
 
     const safeSetHandler = (
       action: MediaSessionAction,
@@ -1521,16 +1551,16 @@ export function DepthcastsApp({
       setIsPlaying(false);
     });
     safeSetHandler("seekbackward", (details) => {
-      skipSeconds(-(details.seekOffset || 15));
+      skipSecondsRef.current(-(details?.seekOffset || 15));
     });
     safeSetHandler("seekforward", (details) => {
-      skipSeconds(details.seekOffset || 15);
+      skipSecondsRef.current(details?.seekOffset || 15);
     });
-    safeSetHandler("previoustrack", () => skipSeconds(-15));
-    safeSetHandler("nexttrack", () => skipSeconds(15));
+    safeSetHandler("previoustrack", () => skipSecondsRef.current(-15));
+    safeSetHandler("nexttrack", () => skipSecondsRef.current(15));
     safeSetHandler("seekto", (details) => {
-      if (typeof details.seekTime === "number") {
-        seekToMs(details.seekTime * 1000);
+      if (typeof details?.seekTime === "number") {
+        seekToMsRef.current(details.seekTime * 1000);
       }
     });
 
@@ -1543,28 +1573,43 @@ export function DepthcastsApp({
       safeSetHandler("nexttrack", null);
       safeSetHandler("seekto", null);
     };
-  }, [activeEpisode, skipSeconds, seekToMs]);
+  }, []);
 
-  // Sync playback state & position with Media Session API
+  // 2. Update Media Session metadata ONLY when the active episode changes (absolute artwork URLs for Android/Wear OS)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+
+    const rawArt = activeEpisode.artworkUrl || "/icons/icon-512.png";
+    const resolvedArt =
+      rawArt.startsWith("http://") || rawArt.startsWith("https://")
+        ? rawArt
+        : `${window.location.origin}${rawArt.startsWith("/") ? rawArt : `/${rawArt}`}`;
+    const fallbackIcon = `${window.location.origin}/icons/icon-512.png`;
+
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: activeEpisode.title,
+        artist: activeEpisode.podcastTitle,
+        album: "Depthcasts",
+        artwork: [
+          { src: resolvedArt, sizes: "512x512" },
+          ...(resolvedArt !== fallbackIcon
+            ? [{ src: fallbackIcon, sizes: "512x512", type: "image/png" }]
+            : []),
+        ],
+      });
+    } catch {
+      // Ignore if MediaMetadata fails on unsupported browsers
+    }
+  }, [activeEpisode.id, activeEpisode.title, activeEpisode.podcastTitle, activeEpisode.artworkUrl]);
+
+  // 3. Sync Media Session playbackState & positionState ONLY on play/pause/seek/speed/duration changes
+  //    (Android & Pixel Watch smoothly interpolate position from playbackRate without 4x/sec IPC churn!)
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
-
-    if (
-      typeof navigator.mediaSession.setPositionState === "function" &&
-      durationMs > 0
-    ) {
-      try {
-        navigator.mediaSession.setPositionState({
-          duration: durationMs / 1000,
-          playbackRate,
-          position: Math.min(currentTimeMs / 1000, durationMs / 1000),
-        });
-      } catch {
-        // Ignore transient invalid state
-      }
-    }
-  }, [isPlaying, currentTimeMs, durationMs, playbackRate]);
+    syncMediaSessionPosition();
+  }, [isPlaying, playbackRate, durationMs, seekTrigger, activeEpisode.id, syncMediaSessionPosition]);
 
   const handleSelectEpisode = (ep: EpisodeRecord, targetSeekMs?: number) => {
     const existing = episodesRef.current.find((e) => isSameEpisodeClient(e, ep));
@@ -1699,9 +1744,17 @@ export function DepthcastsApp({
             return;
           }
           setIsPlaying(true);
+          if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+            navigator.mediaSession.playbackState = "playing";
+            syncMediaSessionPosition();
+          }
         }}
         onPause={(e) => {
           setIsPlaying(false);
+          if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+            navigator.mediaSession.playbackState = "paused";
+            syncMediaSessionPosition();
+          }
           const ms = Math.round(e.currentTarget.currentTime * 1000);
           syncPlaybackToCloud(
             {
@@ -1714,6 +1767,15 @@ export function DepthcastsApp({
             },
             true
           );
+        }}
+        onSeeked={() => {
+          syncMediaSessionPosition();
+        }}
+        onDurationChange={(e) => {
+          if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+            setDurationMs(Math.round(e.currentTarget.duration * 1000));
+            syncMediaSessionPosition();
+          }
         }}
         onEnded={handleEpisodeEnded}
       />

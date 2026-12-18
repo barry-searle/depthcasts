@@ -1,12 +1,18 @@
 import { DepthcastsApp } from "@/components/DepthcastsApp";
-import { getEpisodesForUser, resolveServerUserEmail } from "@/lib/user-library";
+import { getUserLandingState, resolveServerUserEmail } from "@/lib/user-library";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const email = await resolveServerUserEmail();
-  const episodes = await getEpisodesForUser(email);
+  const { episodes, isNewUser } = await getUserLandingState(email);
   const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
 
-  return <DepthcastsApp initialEpisodes={episodes} hasGeminiKey={hasGeminiKey} />;
+  return (
+    <DepthcastsApp
+      initialEpisodes={episodes}
+      hasGeminiKey={hasGeminiKey}
+      initialTab={isNewUser ? "search" : "player"}
+    />
+  );
 }
