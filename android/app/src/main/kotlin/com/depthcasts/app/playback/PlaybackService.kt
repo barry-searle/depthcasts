@@ -1,5 +1,6 @@
 package com.depthcasts.app.playback
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -11,10 +12,12 @@ import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.depthcasts.app.MainActivity
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -52,9 +55,22 @@ class PlaybackService : MediaSessionService() {
     val player = ExoPlayer.Builder(this)
       .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
       .setHandleAudioBecomingNoisy(true)
+      .setSeekBackIncrementMs(15_000L)
+      .setSeekForwardIncrementMs(15_000L)
       .build()
 
+    val launchIntent = Intent(this, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val sessionActivityPendingIntent = PendingIntent.getActivity(
+      this,
+      0,
+      launchIntent,
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     mediaSession = MediaSession.Builder(this, player)
+      .setSessionActivity(sessionActivityPendingIntent)
       .setCallback(object : MediaSession.Callback {
         override fun onMediaButtonEvent(
           session: MediaSession,
@@ -122,6 +138,15 @@ class PlaybackService : MediaSessionService() {
 
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
     return mediaSession
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    val player = mediaSession?.player
+    if (player == null || !player.playWhenReady || player.mediaItemCount == 0 ||
+      player.playbackState == Player.STATE_ENDED
+    ) {
+      stopSelf()
+    }
   }
 
   override fun onDestroy() {

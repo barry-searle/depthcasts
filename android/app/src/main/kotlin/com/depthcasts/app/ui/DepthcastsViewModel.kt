@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.media.MediaPlayer
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -11,6 +12,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.depthcasts.app.BuildConfig
 import com.depthcasts.app.model.AppTab
 import com.depthcasts.app.model.CreateBookmarkRequest
 import com.depthcasts.app.model.EpisodeBookmark
@@ -315,10 +317,21 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   ) {
     if (episode.audioUrl.isBlank()) return
     val controller = mediaController ?: return
+    val rawArt = episode.artworkUrl?.trim().orEmpty()
+    val resolvedArt = when {
+      rawArt.startsWith("http://") || rawArt.startsWith("https://") -> rawArt
+      rawArt.startsWith("/") -> "${BuildConfig.API_BASE_URL.trimEnd('/')}$rawArt"
+      rawArt.isNotEmpty() -> "${BuildConfig.API_BASE_URL.trimEnd('/')}/$rawArt"
+      else -> "${BuildConfig.API_BASE_URL.trimEnd('/')}/icons/icon-512.png"
+    }
     val metadata = MediaMetadata.Builder()
       .setTitle(episode.title)
+      .setDisplayTitle(episode.title)
       .setArtist(episode.podcastTitle)
+      .setSubtitle(episode.podcastTitle)
       .setAlbumTitle("Depthcasts")
+      .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
+      .setArtworkUri(Uri.parse(resolvedArt))
       .build()
     val item = MediaItem.Builder()
       .setMediaId(episode.id)
