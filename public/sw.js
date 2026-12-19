@@ -1,4 +1,4 @@
-const CACHE_NAME = "depthcasts-shell-v5";
+const CACHE_NAME = "depthcasts-shell-v6";
 const APP_SHELL = [
   "/manifest.json",
   "/icons/icon-192.png",
@@ -30,12 +30,17 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
 
-  // Never cache API routes, auth/login pages, or range audio requests
+  // Never intercept cross-origin requests (podcast MP3 audio streams, RSS artwork, Cast SDK),
+  // API routes, auth/login pages, local audio files, or byte-range media requests
   if (
+    url.origin !== self.location.origin ||
     url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/audio/") ||
     url.pathname === "/login" ||
     url.pathname.startsWith("/admin") ||
-    request.headers.has("range")
+    request.headers.has("range") ||
+    request.destination === "audio" ||
+    request.destination === "video"
   ) {
     return;
   }
@@ -43,7 +48,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((res) => {
-        if (res.ok && !res.redirected && url.origin === self.location.origin) {
+        if (res.ok && !res.redirected) {
           const clone = res.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
         }

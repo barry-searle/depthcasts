@@ -1562,15 +1562,18 @@ export function DepthcastsApp({
     }
   }, [capturedTimestampMs, seekToMs]);
 
-  // Helper to push current Media Session position state cleanly (only on state transitions, not 4x/sec ticks)
+  // Helper to push current Media Session position state cleanly (only with valid real duration)
   const syncMediaSessionPosition = useCallback(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     if (typeof navigator.mediaSession.setPositionState !== "function") return;
     const audio = audioRef.current;
+    const ep = activeEpisodeRef.current;
     const rawDurationSec =
       audio && Number.isFinite(audio.duration) && audio.duration > 0
         ? audio.duration
-        : durationMsRef.current / 1000;
+        : ep?.durationSec && ep.durationSec > 0
+          ? ep.durationSec
+          : 0;
     if (!Number.isFinite(rawDurationSec) || rawDurationSec <= 0) return;
 
     const rawPositionSec =
@@ -1591,9 +1594,43 @@ export function DepthcastsApp({
     }
   }, [playbackRate]);
 
-  // 1. Register Media Session action handlers ONCE on mount so Android SystemUI
-  //    notification shade (skip back/forward) & Wear OS / Pixel Watch never lose handlers!
-  useEffect(() => {
+  const applyMediaSessionMetadata = useCallback((ep?: EpisodeRecord) => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const target = ep || activeEpisodeRef.current;
+    if (!target) return;
+
+    const fallbackIcon192 = `${window.location.origin}/icons/icon-192.png`;
+    const fallbackIcon512 = `${window.location.origin}/icons/icon-512.png`;
+    const rawArt = target.artworkUrl || "";
+    const resolvedArt = rawArt
+      ? rawArt.startsWith("http://") || rawArt.startsWith("https://")
+        ? rawArt
+        : `${window.location.origin}${rawArt.startsWith("/") ? rawArt : `/${rawArt}`}`
+      : "";
+
+    const artwork: MediaImage[] = [];
+    if (resolvedArt && resolvedArt !== fallbackIcon512 && resolvedArt !== fallbackIcon192) {
+      // Omit `sizes` on arbitrary third-party podcast artwork so Android/Wear OS never rejects a dimension mismatch
+      artwork.push({ src: resolvedArt });
+    }
+    artwork.push(
+      { src: fallbackIcon192, sizes: "192x192", type: "image/png" },
+      { src: fallbackIcon512, sizes: "512x512", type: "image/png" }
+    );
+
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: target.title,
+        artist: target.podcastTitle,
+        album: "Depthcasts",
+        artwork,
+      });
+    } catch {
+      // Ignore if MediaMetadata fails on unsupported browsers
+    }
+  }, []);
+
+  const registerMediaSessionHandlers = useCallback(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
 
     const safeSetHandler = (
@@ -1619,6 +1656,10 @@ export function DepthcastsApp({
       audioRef.current?.pause();
       setIsPlaying(false);
     });
+    safeSetHandler("stop", () => {
+      audioRef.current?.pause();
+      setIsPlaying(false);
+    });
     safeSetHandler("seekbackward", (details) => {
       skipSecondsRef.current(-(details?.seekOffset || 15));
     });
@@ -1632,50 +1673,57 @@ export function DepthcastsApp({
         seekToMsRef.current(details.seekTime * 1000);
       }
     });
-
-    return () => {
-      safeSetHandler("play", null);
-      safeSetHandler("pause", null);
-      safeSetHandler("seekbackward", null);
-      safeSetHandler("seekforward", null);
-      safeSetHandler("previoustrack", null);
-      safeSetHandler("nexttrack", null);
-      safeSetHandler("seekto", null);
-    };
   }, []);
 
-  // 2. Update Media Session metadata ONLY when the active episode changes (absolute artwork URLs for Android/Wear OS)
+  const hasStartedPlaybackRef = useRef(false);
+
+  // 1. Register Media Session action handlers ONCE on mount so Android SystemUI
+  //    notification shade (skip back/forward) & Wear OS / Pixel Watch never lose handlers!
   useEffect(() => {
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    registerMediaSessionHandlers();
 
-    const rawArt = activeEpisode.artworkUrl || "/icons/icon-512.png";
-    const resolvedArt =
-      rawArt.startsWith("http://") || rawArt.startsWith("https://")
-        ? rawArt
-        : `${window.location.origin}${rawArt.startsWith("/") ? rawArt : `/${rawArt}`}`;
-    const fallbackIcon = `${window.location.origin}/icons/icon-512.png`;
+    return () => {
+      const actions: MediaSessionAction[] = [
+        "play",
+        "pause",
+        "stop",
+        "seekbackward",
+        "seekforward",
+        "previoustrack",
+        "nexttrack",
+        "seekto",
+      ];
+      for (const action of actions) {
+        try {
+          navigator.mediaSession.setActionHandler(action, null);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [registerMediaSessionHandlers]);
 
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: activeEpisode.title,
-        artist: activeEpisode.podcastTitle,
-        album: "Depthcasts",
-        artwork: [
-          { src: resolvedArt, sizes: "512x512" },
-          ...(resolvedArt !== fallbackIcon
-            ? [{ src: fallbackIcon, sizes: "512x512", type: "image/png" }]
-            : []),
-        ],
-      });
-    } catch {
-      // Ignore if MediaMetadata fails on unsupported browsers
+  // 2. Update Media Session metadata ONLY when the active episode changes
+  useEffect(() => {
+    applyMediaSessionMetadata(activeEpisode);
+  }, [
+    activeEpisode,
+    activeEpisode.id,
+    activeEpisode.title,
+    activeEpisode.podcastTitle,
+    activeEpisode.artworkUrl,
+    applyMediaSessionMetadata,
+  ]);
+
+  // 3. Sync Media Session playbackState & positionState ONLY after playback has begun
+  //    (avoids publishing an idle/stale session before audio focus is acquired)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (isPlaying) {
+      hasStartedPlaybackRef.current = true;
     }
-  }, [activeEpisode.id, activeEpisode.title, activeEpisode.podcastTitle, activeEpisode.artworkUrl]);
-
-  // 3. Sync Media Session playbackState & positionState ONLY on play/pause/seek/speed/duration changes
-  //    (Android & Pixel Watch smoothly interpolate position from playbackRate without 4x/sec IPC churn!)
-  useEffect(() => {
-    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    if (!hasStartedPlaybackRef.current) return;
     navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
     syncMediaSessionPosition();
   }, [isPlaying, playbackRate, durationMs, seekTrigger, activeEpisode.id, syncMediaSessionPosition]);
@@ -1814,15 +1862,27 @@ export function DepthcastsApp({
             setIsPlaying(false);
             return;
           }
+          hasStartedPlaybackRef.current = true;
           setIsPlaying(true);
           if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+            registerMediaSessionHandlers();
+            applyMediaSessionMetadata();
+            navigator.mediaSession.playbackState = "playing";
+            syncMediaSessionPosition();
+          }
+        }}
+        onPlaying={() => {
+          hasStartedPlaybackRef.current = true;
+          if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+            registerMediaSessionHandlers();
+            applyMediaSessionMetadata();
             navigator.mediaSession.playbackState = "playing";
             syncMediaSessionPosition();
           }
         }}
         onPause={(e) => {
           setIsPlaying(false);
-          if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+          if (typeof navigator !== "undefined" && "mediaSession" in navigator && hasStartedPlaybackRef.current) {
             navigator.mediaSession.playbackState = "paused";
             syncMediaSessionPosition();
           }
@@ -1839,16 +1899,38 @@ export function DepthcastsApp({
             true
           );
         }}
+        onLoadedMetadata={(e) => {
+          if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+            setDurationMs(Math.round(e.currentTarget.duration * 1000));
+            if (hasStartedPlaybackRef.current) {
+              syncMediaSessionPosition();
+            }
+          }
+        }}
+        onRateChange={() => {
+          if (hasStartedPlaybackRef.current) {
+            syncMediaSessionPosition();
+          }
+        }}
         onSeeked={() => {
-          syncMediaSessionPosition();
+          if (hasStartedPlaybackRef.current) {
+            syncMediaSessionPosition();
+          }
         }}
         onDurationChange={(e) => {
           if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
             setDurationMs(Math.round(e.currentTarget.duration * 1000));
-            syncMediaSessionPosition();
+            if (hasStartedPlaybackRef.current) {
+              syncMediaSessionPosition();
+            }
           }
         }}
-        onEnded={handleEpisodeEnded}
+        onEnded={() => {
+          if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+            navigator.mediaSession.playbackState = "none";
+          }
+          handleEpisodeEnded();
+        }}
       />
 
       {/* Top Sticky Header (+ Frozen Player Controls Toolbar when on Player tab) */}

@@ -149,9 +149,16 @@ export function useCast({
     [onPauseLocalAudio]
   );
 
-  // Load Google Cast Web Sender SDK (CAF) once on mount
+  // Load Google Cast Web Sender SDK (CAF) once on mount on desktop browsers only.
+  // On Android mobile Chrome/PWAs, W3C Remote Playback (`audio.remote.prompt()`) handles Cast natively
+  // without injecting desktop cast_sender.js which can interfere with Android MediaSession / Pixel Watch controls.
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+      return () => {
+        if (bannerTimeoutRef.current) clearTimeout(bannerTimeoutRef.current);
+      };
+    }
     const w = window as unknown as CastWindow;
 
     const initCaf = () => {
