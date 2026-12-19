@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { computeTitleHash, lookupEpisodeInCloud } from "@/lib/cloud-transcript-store";
+import {
+  computeTitleHash,
+  lookupEpisodeInCloud,
+  updateCloudEpisodeDescription,
+} from "@/lib/cloud-transcript-store";
+import { pickLongerDescription } from "@/lib/rss-utils";
 import { computeEpisodeId, episodeStore } from "@/lib/store";
 import { EpisodeRecord } from "@/lib/types";
 
@@ -49,12 +54,21 @@ export async function POST(request: NextRequest) {
       cloudHit.metadata.episodeId ||
       computeEpisodeId(body.guid || cloudHit.metadata.guid, body.audioUrl || cloudHit.metadata.audioUrl);
 
+    const fullerDescription = pickLongerDescription(
+      body.description,
+      existingLocal?.description,
+      cloudHit.metadata.description
+    );
+    if (fullerDescription && fullerDescription !== cloudHit.metadata.description) {
+      void updateCloudEpisodeDescription(podcastTitle, title, fullerDescription);
+    }
+
     const hydrated: EpisodeRecord = {
       id: episodeId,
       guid: body.guid || existingLocal?.guid || cloudHit.metadata.guid,
       title: body.title || cloudHit.metadata.title,
       podcastTitle: body.podcastTitle || cloudHit.metadata.podcastTitle,
-      description: body.description || existingLocal?.description || cloudHit.metadata.description,
+      description: fullerDescription,
       pubDate: body.pubDate || existingLocal?.pubDate || cloudHit.metadata.pubDate,
       durationSec: body.durationSec || existingLocal?.durationSec || cloudHit.metadata.durationSec,
       artworkUrl: body.artworkUrl || existingLocal?.artworkUrl || cloudHit.metadata.artworkUrl,

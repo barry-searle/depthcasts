@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SAMPLE_EPISODES } from "@/lib/sample-episodes";
+import { pickFullestShowNotes } from "@/lib/rss-utils";
 import { EpisodeRecord, TranscriptSegment } from "@/lib/types";
 import { getEpisodesForUser, resolveRequestUserEmail } from "@/lib/user-library";
 
@@ -139,7 +140,7 @@ export async function GET(request: NextRequest) {
       guid: e.episodeGuid || e.episodeUrl || String(e.trackId),
       title: e.trackName || "Untitled Episode",
       podcastTitle: e.collectionName || "Podcast",
-      description: (e.shortDescription || e.description || "").slice(0, 260) || undefined,
+      description: pickFullestShowNotes(e.description, e.shortDescription),
       pubDate: e.releaseDate,
       durationSec: e.trackTimeMillis ? Math.round(e.trackTimeMillis / 1000) : undefined,
       artworkUrl: e.artworkUrl600 || e.artworkUrl160,

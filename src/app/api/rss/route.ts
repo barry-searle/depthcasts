@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { XMLParser } from "fast-xml-parser";
-import { cleanShowNotes, sortEpisodesReverseChronological } from "@/lib/rss-utils";
+import { pickFullestShowNotes, sortEpisodesReverseChronological } from "@/lib/rss-utils";
 import { parseItunesDurationToSec } from "@/lib/time";
 import { RssFeedEpisode, RssFeedResult } from "@/lib/types";
 
@@ -89,9 +89,10 @@ export async function POST(request: NextRequest) {
     }
 
     const podcastTitle = String(channel.title || "Untitled Podcast");
-    const podcastDescription = cleanShowNotes(
-      channel["itunes:summary"] || channel.description,
-      4000
+    const podcastDescription = pickFullestShowNotes(
+      channel["content:encoded"],
+      channel.description,
+      channel["itunes:summary"]
     );
     const channelArtwork =
       channel["itunes:image"]?.["@_href"] ||
@@ -117,8 +118,10 @@ export async function POST(request: NextRequest) {
       episodes.push({
         guid,
         title: String(item.title || "Untitled Episode"),
-        description: cleanShowNotes(
-          item["content:encoded"] || item.description || item["itunes:summary"]
+        description: pickFullestShowNotes(
+          item["content:encoded"],
+          item.description,
+          item["itunes:summary"]
         ),
         pubDate: item.pubDate ? String(item.pubDate) : undefined,
         durationSec: parseItunesDurationToSec(item["itunes:duration"]),

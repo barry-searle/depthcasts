@@ -14,9 +14,11 @@ import {
   ListPlus,
   FileText,
   Clock,
+  Maximize2,
 } from "lucide-react";
 import { EpisodeRecord } from "@/lib/types";
 import { formatDurationSec, formatTimeMs } from "@/lib/time";
+import { ShowNotesModal, ShowNotesPopupData } from "./ShowNotesModal";
 import type {
   EpisodeSearchResult,
   LocalTranscriptMatch,
@@ -80,6 +82,8 @@ export function DiscoverView({
   const [searchEpisodes, setSearchEpisodes] = useState<EpisodeSearchResult[]>([]);
   const [localMatches, setLocalMatches] = useState<LocalTranscriptMatch[]>([]);
   const [ingestingKey, setIngestingKey] = useState<string | null>(null);
+  const [popupNotes, setPopupNotes] = useState<ShowNotesPopupData | null>(null);
+  const [loadingPopupNotes, setLoadingPopupNotes] = useState(false);
 
   // Browse state (categories & tags)
   const [activeCategory, setActiveCategory] = useState("trending");
@@ -211,6 +215,52 @@ export function DiscoverView({
       author: p.author,
       artworkUrl: p.artworkUrl,
     });
+  };
+
+  const handleOpenEpisodeShowNotes = async (ep: EpisodeSearchResult) => {
+    setPopupNotes({
+      title: ep.title,
+      podcastTitle: ep.podcastTitle,
+      artworkUrl: ep.artworkUrl || "/icons/icon-192.png",
+      pubDate: ep.pubDate,
+      durationSec: ep.durationSec,
+      description: ep.description,
+      badgeLabel: "Complete Show Notes",
+    });
+    setLoadingPopupNotes(true);
+    try {
+      const res = await fetch("/api/episodes/show-notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          podcastTitle: ep.podcastTitle,
+          title: ep.title,
+          guid: ep.guid,
+          audioUrl: ep.audioUrl,
+          feedUrl: ep.feedUrl,
+        }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { found?: boolean; description?: string };
+      if (data.found && data.description) {
+        const fullDesc = data.description;
+        setPopupNotes((prev) =>
+          prev && prev.title === ep.title
+            ? {
+                ...prev,
+                description:
+                  fullDesc.length > (prev.description?.length || 0)
+                    ? fullDesc
+                    : prev.description,
+              }
+            : prev
+        );
+      }
+    } catch {
+      // Keep iTunes description if RSS lookup fails
+    } finally {
+      setLoadingPopupNotes(false);
+    }
   };
 
   const handleIngestSearchEpisode = async (ep: EpisodeSearchResult, mode: "play" | "queue") => {
@@ -471,6 +521,15 @@ export function DiscoverView({
                         <div className="flex shrink-0 items-center gap-1.5">
                           <button
                             type="button"
+                            onClick={() => void handleOpenEpisodeShowNotes(ep)}
+                            title="View complete show notes"
+                            className="inline-flex items-center gap-1 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 hover:text-white"
+                          >
+                            <Maximize2 className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Notes</span>
+                          </button>
+                          <button
+                            type="button"
                             disabled={busy}
                             onClick={() => handleIngestSearchEpisode(ep, "play")}
                             className="inline-flex items-center gap-1 rounded-xl bg-indigo-500 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-50"
@@ -674,6 +733,11 @@ export function DiscoverView({
           )}
         </>
       )}
+      <ShowNotesModal
+        data={popupNotes}
+        loading={loadingPopupNotes}
+        onClose={() => setPopupNotes(null)}
+      />
     </div>
   );
 }

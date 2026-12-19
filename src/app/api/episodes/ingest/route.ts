@@ -10,7 +10,9 @@ import {
   computeTitleHash,
   lookupEpisodeInCloud,
   saveEpisodeTranscriptToCloud,
+  updateCloudEpisodeDescription,
 } from "@/lib/cloud-transcript-store";
+import { pickLongerDescription } from "@/lib/rss-utils";
 import { EpisodeRecord } from "@/lib/types";
 
 interface IngestRequestBody {
@@ -47,6 +49,25 @@ export async function POST(request: NextRequest) {
     // Deterministic deduplication: return cached episode immediately if already ingested with ready transcript
     const existing = await episodeStore.getById(id);
     if (existing && existing.transcriptStatus === "ready" && existing.segments.length > 0) {
+      const fullerDescription = pickLongerDescription(body.description, existing.description);
+      if (fullerDescription && fullerDescription !== existing.description) {
+        const upgraded = await episodeStore.save({
+          ...existing,
+          description: fullerDescription,
+        });
+        if (upgraded.podcastTitle && upgraded.title) {
+          void updateCloudEpisodeDescription(
+            upgraded.podcastTitle,
+            upgraded.title,
+            fullerDescription
+          );
+        }
+        return NextResponse.json({
+          episode: upgraded,
+          cached: true,
+          status: upgraded.transcriptStatus,
+        });
+      }
       return NextResponse.json({
         episode: existing,
         cached: true,
@@ -58,12 +79,19 @@ export async function POST(request: NextRequest) {
     if (body.podcastTitle && body.title) {
       const cloudHit = await lookupEpisodeInCloud(body.podcastTitle, body.title);
       if (cloudHit && cloudHit.segments.length > 0) {
+        const fullerDescription = pickLongerDescription(
+          body.description,
+          cloudHit.metadata.description
+        );
+        if (fullerDescription && fullerDescription !== cloudHit.metadata.description) {
+          void updateCloudEpisodeDescription(body.podcastTitle, body.title, fullerDescription);
+        }
         const record: EpisodeRecord = {
           id,
           guid: guid || audioUrl!,
           title: body.title,
           podcastTitle: body.podcastTitle,
-          description: body.description || cloudHit.metadata.description,
+          description: fullerDescription,
           pubDate: body.pubDate || cloudHit.metadata.pubDate,
           durationSec: body.durationSec || cloudHit.metadata.durationSec,
           artworkUrl: body.artworkUrl || cloudHit.metadata.artworkUrl,

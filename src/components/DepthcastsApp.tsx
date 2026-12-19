@@ -25,6 +25,7 @@ import {
   LocateFixed,
   Loader2,
   Bookmark,
+  Maximize2,
 } from "lucide-react";
 import { ArgueMessage, EpisodeRecord, TranscriptSegment } from "@/lib/types";
 import type { EpisodeBookmark } from "@/lib/bookmark-store";
@@ -50,6 +51,7 @@ import { TranscriptView } from "./TranscriptView";
 import { AudioPlayerBar } from "./AudioPlayerBar";
 import { PauseAndUnpackDrawer } from "./PauseAndUnpackDrawer";
 import { ListeningSummaryModal } from "./ListeningSummaryModal";
+import { FormattedShowNotes, ShowNotesModal } from "./ShowNotesModal";
 import { IconTooltipButton } from "./IconTooltipButton";
 import {
   DEFAULT_VOICE_SETTINGS,
@@ -104,6 +106,9 @@ export function DepthcastsApp({
   const [activeTab, setActiveTab] = useState<AppTab>(initialTab);
   const [selectedPodcast, setSelectedPodcast] = useState<SelectedPodcastTarget | null>(null);
   const [showNotesOpen, setShowNotesOpen] = useState(false);
+  const [showNotesModalOpen, setShowNotesModalOpen] = useState(false);
+  const [loadingFullShowNotes, setLoadingFullShowNotes] = useState(false);
+  const showNotesFetchedIdsRef = useRef<Set<string>>(new Set());
   const [playerLayout, setPlayerLayout] = useState<PlayerLayout>("artwork");
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [transcriptAutoScroll, setTranscriptAutoScroll] = useState(false);
@@ -748,6 +753,66 @@ export function DepthcastsApp({
       cancelled = true;
     };
   }, [activeEpisode.id, activeEpisode.segments.length, activeEpisode.podcastTitle, activeEpisode.title, activeEpisode.guid, activeEpisode.audioUrl, activeEpisode.artworkUrl, activeEpisode.description, activeEpisode.pubDate, activeEpisode.durationSec, updateEpisodeInState]);
+
+  const ensureFullShowNotes = useCallback(
+    async (episode: EpisodeRecord) => {
+      if (!episode || episode.isSample) return;
+      if (showNotesFetchedIdsRef.current.has(episode.id)) return;
+      showNotesFetchedIdsRef.current.add(episode.id);
+      setLoadingFullShowNotes(true);
+      try {
+        const norm = (s?: string) => (s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+        const targetPodcastNorm = norm(episode.podcastTitle);
+        const matchedPodcast = followedPodcasts.find(
+          (p) => norm(p.podcastTitle) === targetPodcastNorm
+        );
+
+        const res = await fetch("/api/episodes/show-notes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            episodeId: episode.id,
+            podcastTitle: episode.podcastTitle,
+            title: episode.title,
+            guid: episode.guid,
+            audioUrl: episode.audioUrl,
+            feedUrl: matchedPodcast?.feedUrl,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          found?: boolean;
+          description?: string;
+          pubDate?: string;
+          durationSec?: number;
+        };
+        if (
+          data.found &&
+          data.description &&
+          data.description.length > (episode.description?.length || 0)
+        ) {
+          const latest =
+            episodesRef.current.find((e) => e.id === episode.id) || episode;
+          updateEpisodeInState({
+            ...latest,
+            description: data.description,
+            pubDate: latest.pubDate || data.pubDate,
+            durationSec: latest.durationSec || data.durationSec,
+          });
+        }
+      } catch {
+        // Ignore network error; existing description remains visible
+      } finally {
+        setLoadingFullShowNotes(false);
+      }
+    },
+    [followedPodcasts, updateEpisodeInState]
+  );
+
+  const openShowNotesPopup = useCallback(() => {
+    setShowNotesModalOpen(true);
+    void ensureFullShowNotes(activeEpisode);
+  }, [activeEpisode, ensureFullShowNotes]);
 
   // Proactive background transcription worker for Next Up queue
   useEffect(() => {
@@ -1652,6 +1717,7 @@ export function DepthcastsApp({
     }
     setActiveEpisode(selected);
     setShowNotesOpen(false);
+    setShowNotesModalOpen(false);
     setActiveTab("player");
     syncPlaybackToCloud(
       {
@@ -2328,9 +2394,19 @@ export function DepthcastsApp({
                           {activeEpisode.title}
                         </h2>
                         {activeEpisode.description && (
-                          <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-slate-300 lg:line-clamp-5">
-                            {activeEpisode.description}
-                          </p>
+                          <div className="mt-1.5">
+                            <p className="line-clamp-3 text-xs leading-relaxed text-slate-300 lg:line-clamp-5">
+                              {activeEpisode.description}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={openShowNotesPopup}
+                              className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200"
+                            >
+                              <Maximize2 className="h-3 w-3" />
+                              View full show notes
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -2407,23 +2483,41 @@ export function DepthcastsApp({
                 playerLayout === "artwork" ? "mx-auto max-w-xl" : ""
               }`}
             >
-              <button
-                type="button"
-                onClick={() => setShowNotesOpen((open) => !open)}
-                aria-expanded={showNotesOpen}
-                className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-white/[0.03]"
-              >
-                <span className="inline-flex items-center gap-2 text-xs font-semibold tracking-wider text-indigo-300 uppercase">
-                  <FileText className="h-4 w-4" />
-                  Show Notes
-                </span>
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                  <span>{showNotesOpen ? "Hide" : "Expand"}</span>
-                  <ChevronDown
-                    className={`h-4 w-4 transition-transform ${showNotesOpen ? "rotate-180" : ""}`}
-                  />
-                </span>
-              </button>
+              <div className="flex items-center justify-between gap-2 px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNotesOpen((open) => {
+                      const next = !open;
+                      if (next) void ensureFullShowNotes(activeEpisode);
+                      return next;
+                    });
+                  }}
+                  aria-expanded={showNotesOpen}
+                  className="flex flex-1 items-center justify-between gap-3 py-0.5 text-left transition hover:opacity-90"
+                >
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold tracking-wider text-indigo-300 uppercase">
+                    <FileText className="h-4 w-4" />
+                    Show Notes
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                    <span>{showNotesOpen ? "Hide" : "Expand"}</span>
+                    <ChevronDown
+                      className={`h-4 w-4 transition-transform ${showNotesOpen ? "rotate-180" : ""}`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openShowNotesPopup}
+                  title="Open complete show notes in a popup"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-200 transition hover:bg-indigo-500/25 hover:text-white"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  <span>Full View</span>
+                </button>
+              </div>
 
               {showNotesOpen && (
                 <div className="space-y-3 border-t border-white/10 px-4 py-3.5 text-xs text-slate-300 sm:text-sm">
@@ -2443,35 +2537,25 @@ export function DepthcastsApp({
                     {activeEpisode.durationSec ? (
                       <span>· {formatDurationSec(activeEpisode.durationSec)}</span>
                     ) : null}
+                    {loadingFullShowNotes && (
+                      <span className="inline-flex items-center gap-1 text-indigo-300">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Loading complete notes…
+                      </span>
+                    )}
                   </div>
 
                   {activeEpisode.description ? (
-                    <div className="space-y-2">
-                      {activeEpisode.description.split(/\n+/).map((para, idx) => (
-                        <p key={idx} className="leading-relaxed text-slate-200">
-                          {para.split(/(https?:\/\/[^\s<>()]+)/g).map((part, pIdx) =>
-                            /^https?:\/\//.test(part) ? (
-                              <a
-                                key={pIdx}
-                                href={part}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="break-all text-indigo-300 underline decoration-indigo-400/50 underline-offset-2 hover:text-indigo-200"
-                              >
-                                {part}
-                              </a>
-                            ) : (
-                              <React.Fragment key={pIdx}>{part}</React.Fragment>
-                            )
-                          )}
-                        </p>
-                      ))}
-                    </div>
-                  ) : (
+                    <FormattedShowNotes
+                      text={activeEpisode.description}
+                      onSeekToMs={seekToMs}
+                      className="space-y-2.5 text-xs text-slate-200 sm:text-sm"
+                    />
+                  ) : !loadingFullShowNotes ? (
                     <p className="text-xs text-slate-400">
                       No show notes were provided in this episode&apos;s RSS feed.
                     </p>
-                  )}
+                  ) : null}
                 </div>
               )}
             </section>
@@ -2522,6 +2606,26 @@ export function DepthcastsApp({
         episode={summaryEpisode}
         onClose={() => setSummaryEpisode(null)}
         onJumpToTimestamp={(ep, ms) => handleSelectEpisode(ep, ms)}
+      />
+
+      {/* Complete Show Notes Popup Modal */}
+      <ShowNotesModal
+        data={
+          showNotesModalOpen
+            ? {
+                title: activeEpisode.title,
+                podcastTitle: activeEpisode.podcastTitle,
+                artworkUrl: activeEpisode.artworkUrl || "/icons/icon-512.png",
+                pubDate: activeEpisode.pubDate,
+                durationSec: activeEpisode.durationSec,
+                description: activeEpisode.description,
+                badgeLabel: "Complete Show Notes",
+              }
+            : null
+        }
+        loading={loadingFullShowNotes}
+        onClose={() => setShowNotesModalOpen(false)}
+        onSeekToMs={seekToMs}
       />
     </div>
   );

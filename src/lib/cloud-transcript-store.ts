@@ -238,3 +238,31 @@ export async function deleteTranscriptionCheckpoint(episodeId: string): Promise<
     // ignore cleanup failure
   }
 }
+
+/**
+ * Upgrades the cached Firestore episode metadata with complete (untruncated) show notes
+ * if the existing cached document exists.
+ */
+export async function updateCloudEpisodeDescription(
+  podcastTitle: string,
+  episodeTitle: string,
+  description: string
+): Promise<void> {
+  if (!podcastTitle || !episodeTitle || !description.trim()) return;
+  try {
+    const titleHash = computeTitleHash(podcastTitle, episodeTitle);
+    const db = getFirestore();
+    const docRef = db.collection(COLLECTION_NAME).doc(titleHash);
+    const snap = await docRef.get();
+    if (!snap.exists) return;
+    const existingDesc = (snap.data() as CloudEpisodeMetadata | undefined)?.description || "";
+    if (description.trim().length > existingDesc.trim().length) {
+      await docRef.set(
+        { description: description.trim(), updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+    }
+  } catch (err) {
+    console.warn("[cloud-transcript-store] Failed to update description:", err);
+  }
+}

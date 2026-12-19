@@ -15,9 +15,15 @@ import {
   Check,
   AlertCircle,
   Calendar,
+  Maximize2,
 } from "lucide-react";
 import { EpisodeRecord, RssFeedEpisode, RssFeedResult } from "@/lib/types";
 import { formatDurationSec } from "@/lib/time";
+import {
+  FormattedShowNotes,
+  ShowNotesModal,
+  ShowNotesPopupData,
+} from "./ShowNotesModal";
 
 export interface SelectedPodcastTarget {
   feedUrl: string;
@@ -56,32 +62,6 @@ function formatPubDate(raw?: string): string | null {
   });
 }
 
-function renderShowNotesText(text: string): React.ReactNode {
-  const paragraphs = text.split(/\n+/);
-  return paragraphs.map((para, idx) => {
-    const parts = para.split(/(https?:\/\/[^\s<>()]+)/g);
-    return (
-      <p key={idx} className="leading-relaxed">
-        {parts.map((part, pIdx) =>
-          /^https?:\/\//.test(part) ? (
-            <a
-              key={pIdx}
-              href={part}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="break-all text-indigo-300 underline decoration-indigo-400/50 underline-offset-2 hover:text-indigo-200"
-            >
-              {part}
-            </a>
-          ) : (
-            <React.Fragment key={pIdx}>{part}</React.Fragment>
-          )
-        )}
-      </p>
-    );
-  });
-}
-
 export function PodcastDetailView({
   podcast,
   isFollowed,
@@ -99,6 +79,7 @@ export function PodcastDetailView({
   const [ingestingGuid, setIngestingGuid] = useState<string | null>(null);
   const [expandedNotesGuids, setExpandedNotesGuids] = useState<Set<string>>(new Set());
   const [showPodcastAbout, setShowPodcastAbout] = useState(true);
+  const [popupNotes, setPopupNotes] = useState<ShowNotesPopupData | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -257,22 +238,43 @@ export function PodcastDetailView({
 
             {feed?.podcastDescription && (
               <div className="mt-3">
-                <button
-                  type="button"
-                  onClick={() => setShowPodcastAbout((v) => !v)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  About Show
-                  {showPodcastAbout ? (
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  )}
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowPodcastAbout((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    About Show
+                    {showPodcastAbout ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPopupNotes({
+                        title: displayTitle,
+                        podcastTitle: podcast.author,
+                        artworkUrl: displayArt,
+                        description: feed.podcastDescription,
+                        badgeLabel: "About Show",
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] font-medium text-slate-300 transition hover:bg-white/10 hover:text-white"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    Full View
+                  </button>
+                </div>
                 {showPodcastAbout && (
-                  <div className="mt-1.5 space-y-1.5 text-xs text-slate-300">
-                    {renderShowNotesText(feed.podcastDescription)}
+                  <div className="mt-1.5">
+                    <FormattedShowNotes
+                      text={feed.podcastDescription}
+                      className="space-y-1.5 text-xs text-slate-300"
+                    />
                   </div>
                 )}
               </div>
@@ -394,26 +396,50 @@ export function PodcastDetailView({
                     </div>
                   </div>
 
-                  {/* Expandable Show Notes per Episode */}
+                  {/* Expandable Show Notes + Complete Popup per Episode */}
                   {ep.description && (
                     <div className="mt-3 border-t border-white/10 pt-2.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleNotes(key)}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300 transition hover:text-indigo-200"
-                      >
-                        <FileText className="h-3.5 w-3.5" />
-                        {notesExpanded ? "Hide Show Notes" : "Show Notes"}
-                        {notesExpanded ? (
-                          <ChevronUp className="h-3.5 w-3.5" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5" />
-                        )}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleNotes(key)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300 transition hover:text-indigo-200"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          {notesExpanded ? "Hide Show Notes" : "Show Notes"}
+                          {notesExpanded ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPopupNotes({
+                              title: ep.title,
+                              podcastTitle: displayTitle,
+                              artworkUrl: ep.artworkUrl || displayArt,
+                              pubDate: ep.pubDate,
+                              durationSec: ep.durationSec,
+                              description: ep.description,
+                              badgeLabel: "Complete Show Notes",
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 transition hover:bg-indigo-500/25 hover:text-white"
+                        >
+                          <Maximize2 className="h-3 w-3" />
+                          Full Show Notes
+                        </button>
+                      </div>
 
                       {notesExpanded && (
-                        <div className="mt-2 space-y-2 rounded-xl border border-white/10 bg-black/30 p-3 text-xs text-slate-200">
-                          {renderShowNotesText(ep.description)}
+                        <div className="mt-2 rounded-xl border border-white/10 bg-black/30 p-3">
+                          <FormattedShowNotes
+                            text={ep.description}
+                            className="space-y-2 text-xs text-slate-200"
+                          />
                         </div>
                       )}
                     </div>
@@ -424,6 +450,7 @@ export function PodcastDetailView({
           </div>
         )}
       </section>
+      <ShowNotesModal data={popupNotes} onClose={() => setPopupNotes(null)} />
     </div>
   );
 }
