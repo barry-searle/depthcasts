@@ -614,15 +614,13 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   private fun onHandsFreeKeywordTriggered(trailingQuestion: String?) {
-    openUnpack(atTimestampMs = null)
+    openUnpack(atTimestampMs = null, autoStartMic = trailingQuestion.isNullOrBlank())
     if (!trailingQuestion.isNullOrBlank()) {
       sendUnpackPrompt(trailingQuestion)
-    } else {
-      _uiState.update { it.copy(pendingAutoVoiceCapture = true) }
     }
   }
 
-  fun openUnpack(atTimestampMs: Long? = null) {
+  fun openUnpack(atTimestampMs: Long? = null, autoStartMic: Boolean = true) {
     handsFreeInvoker.stop()
     val anchor = atTimestampMs ?: _uiState.value.positionMs
     _uiState.update {
@@ -630,6 +628,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
         isUnpackOpen = true,
         isPlaying = false,
         unpackTimestampMs = anchor,
+        pendingAutoVoiceCapture = autoStartMic,
       )
     }
     mediaController?.pause()

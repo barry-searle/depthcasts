@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { XMLParser } from "fast-xml-parser";
+import { cleanShowNotes, sortEpisodesReverseChronological } from "@/lib/rss-utils";
 import { parseItunesDurationToSec } from "@/lib/time";
 import { RssFeedEpisode, RssFeedResult } from "@/lib/types";
 
@@ -11,19 +12,6 @@ interface RawTranscriptTag {
 function asArray<T>(val: T | T[] | undefined): T[] {
   if (!val) return [];
   return Array.isArray(val) ? val : [val];
-}
-
-function stripHtml(raw?: string): string | undefined {
-  if (!raw) return undefined;
-  return String(raw)
-    .replace(/<\/?[^>]+(>|$)/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 320);
 }
 
 function pickBestTranscript(rawTag: RawTranscriptTag | RawTranscriptTag[] | undefined): {
@@ -101,13 +89,16 @@ export async function POST(request: NextRequest) {
     }
 
     const podcastTitle = String(channel.title || "Untitled Podcast");
-    const podcastDescription = stripHtml(channel.description);
+    const podcastDescription = cleanShowNotes(
+      channel["itunes:summary"] || channel.description,
+      4000
+    );
     const channelArtwork =
       channel["itunes:image"]?.["@_href"] ||
       channel.image?.url ||
       undefined;
 
-    const rawItems = asArray(channel.item).slice(0, 30);
+    const rawItems = asArray(channel.item).slice(0, 120);
     const episodes: RssFeedEpisode[] = [];
 
     for (const item of rawItems) {
@@ -126,7 +117,9 @@ export async function POST(request: NextRequest) {
       episodes.push({
         guid,
         title: String(item.title || "Untitled Episode"),
-        description: stripHtml(item.description || item["itunes:summary"]),
+        description: cleanShowNotes(
+          item["content:encoded"] || item.description || item["itunes:summary"]
+        ),
         pubDate: item.pubDate ? String(item.pubDate) : undefined,
         durationSec: parseItunesDurationToSec(item["itunes:duration"]),
         artworkUrl: item["itunes:image"]?.["@_href"] || channelArtwork,
@@ -136,12 +129,14 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    const sortedEpisodes = sortEpisodesReverseChronological(episodes);
+
     const result: RssFeedResult = {
       podcastTitle,
       podcastDescription,
       artworkUrl: channelArtwork,
       feedUrl: parsedUrl.toString(),
-      episodes,
+      episodes: sortedEpisodes,
     };
 
     return NextResponse.json(result);

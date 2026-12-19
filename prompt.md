@@ -105,3 +105,12 @@ Build a lightweight, mobile-first Progressive Web App (PWA) for listening to pod
 - after listening to a podcast I want the user to be able to review a summary of the podcast, that includes the perspective they shifted to with their questions and answers.
 
 - add a section to the queue page that is the "Listened to" section.  This contains all the podcasts you have listened to and on the right-hand side is a button that takes you to the "listening Summary". The Listening Summary page pops up when you click it and tells you when you listened, how long it took you, how many questions you asked, what are the associated bookmarks. When you click on a bookmark with "Unpack" Q&A I want you to display the question and answer.  At the bottom should be a summarize button that explains the thesis of the podcast, and what you discovered with your Q&A. Did you validate the thesis, or did poke holes in it, and where.
+
+
+
+## ChangeList 2.2
+- when I go into the discover page the default input boc should be ready to seach by name rather than expect an rss feed. Most podcast listeners have no idea what an rss feed is.
+- on the "Following" page, when I click on a podcast I must be taken to that podcasts specific page.  This page should display all the episodes of the podcast in reverse chronological order, with the most recent episode at the top.  On the top of the page should be a button to "Follow" or "Unfollow" the podcast. I also need to be able to see the show notes.
+- on the player page I should be able to see the show notes for the episode I am currently listening to in a collapsible section below the podcast player.  
+- when I click unpack, the microphone shoud open. I should not have to click to open the mic.
+

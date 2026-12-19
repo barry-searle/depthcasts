@@ -266,10 +266,20 @@ export function PauseAndUnpackDrawer({
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isStreaming]);
 
+  const autoOpenedMicRef = useRef(false);
+  const toggleVoiceCaptureRef = useRef<(autoSendOnFinal?: boolean) => Promise<void>>(async () => {});
+  toggleVoiceCaptureRef.current = toggleVoiceCapture;
+
   useEffect(() => {
     if (isOpen) {
       onEnsurePodcastPaused?.();
+      if (!autoOpenedMicRef.current) {
+        autoOpenedMicRef.current = true;
+        // Auto-open the microphone immediately when the user clicks "Unpack"
+        void toggleVoiceCaptureRef.current(true);
+      }
     } else {
+      autoOpenedMicRef.current = false;
       stopSpeech();
       recognitionRef.current?.stop();
     }

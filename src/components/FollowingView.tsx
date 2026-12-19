@@ -12,6 +12,7 @@ import {
   AlertCircle,
   ListMusic,
   Sparkles,
+  ChevronRight,
 } from "lucide-react";
 import type { FollowedPodcast } from "@/lib/following-store";
 import { EpisodeRecord } from "@/lib/types";
@@ -31,6 +32,7 @@ interface FollowingViewProps {
   onUnfollow: (id: string) => Promise<void>;
   onCheckForNewEpisodes: (id?: string, queueLatestIfNoneNew?: boolean) => Promise<EpisodeRecord[]>;
   onOpenNextUp: () => void;
+  onOpenPodcast?: (show: FollowedPodcast) => void;
 }
 
 const SUGGESTED_SHOWS = [
@@ -53,6 +55,7 @@ export function FollowingView({
   onUnfollow,
   onCheckForNewEpisodes,
   onOpenNextUp,
+  onOpenPodcast,
 }: FollowingViewProps) {
   const [feedUrl, setFeedUrl] = useState("");
   const [queueLatestOnFollow, setQueueLatestOnFollow] = useState(true);
@@ -260,7 +263,16 @@ export function FollowingView({
               return (
                 <div
                   key={show.id}
-                  className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:flex-row sm:items-center"
+                  onClick={() => onOpenPodcast?.(show)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onOpenPodcast?.(show);
+                    }
+                  }}
+                  className="group flex cursor-pointer flex-col gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4 transition hover:border-indigo-400/45 hover:bg-white/[0.05] sm:flex-row sm:items-center"
                 >
                   <div className="flex min-w-0 flex-1 items-start gap-3.5">
                     {show.artworkUrl ? (
@@ -277,16 +289,22 @@ export function FollowingView({
                     )}
 
                     <div className="min-w-0 flex-1">
-                      <h3 className="truncate text-sm font-bold text-white">
-                        {show.podcastTitle}
-                      </h3>
+                      <div className="flex items-center gap-1.5">
+                        <h3 className="truncate text-sm font-bold text-white group-hover:text-indigo-200">
+                          {show.podcastTitle}
+                        </h3>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-indigo-300" />
+                      </div>
                       {show.latestEpisodeTitle && (
                         <p className="mt-0.5 truncate text-xs text-slate-300">
                           Latest: {show.latestEpisodeTitle}
                         </p>
                       )}
                       <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-200">
+                        <label
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex cursor-pointer items-center gap-1.5 text-slate-200"
+                        >
                           <input
                             type="checkbox"
                             checked={show.autoTranscribe}
@@ -305,7 +323,10 @@ export function FollowingView({
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-center">
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-center"
+                  >
                     <button
                       type="button"
                       disabled={isCheckingThis}

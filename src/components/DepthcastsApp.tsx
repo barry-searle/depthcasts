@@ -31,7 +31,7 @@ import type { EpisodeBookmark } from "@/lib/bookmark-store";
 import type { SentimentMatch } from "@/app/api/sentiment/route";
 import type { InsightHighlight } from "@/app/api/highlights/route";
 import type { FollowedPodcast } from "@/lib/following-store";
-import { formatTimeMs } from "@/lib/time";
+import { formatDurationSec, formatTimeMs } from "@/lib/time";
 import { useCast } from "@/lib/use-cast";
 import {
   loadTranscriptAutoScroll,
@@ -40,6 +40,7 @@ import {
 import { EpisodeLoader } from "./EpisodeLoader";
 import { DiscoverView } from "./DiscoverView";
 import { FollowingView } from "./FollowingView";
+import { PodcastDetailView, SelectedPodcastTarget } from "./PodcastDetailView";
 import { PlaylistsView } from "./PlaylistsView";
 import { ProfileView } from "./ProfileView";
 import { SentimentView } from "./SentimentView";
@@ -59,6 +60,7 @@ import {
 export type AppTab =
   | "player"
   | "following"
+  | "podcast"
   | "playlists"
   | "search"
   | "next-up"
@@ -100,6 +102,8 @@ export function DepthcastsApp({
   const [episodes, setEpisodes] = useState<EpisodeRecord[]>(initialEpisodes);
   const [activeEpisode, setActiveEpisode] = useState<EpisodeRecord>(defaultEpisode);
   const [activeTab, setActiveTab] = useState<AppTab>(initialTab);
+  const [selectedPodcast, setSelectedPodcast] = useState<SelectedPodcastTarget | null>(null);
+  const [showNotesOpen, setShowNotesOpen] = useState(false);
   const [playerLayout, setPlayerLayout] = useState<PlayerLayout>("artwork");
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [transcriptAutoScroll, setTranscriptAutoScroll] = useState(false);
@@ -1647,6 +1651,7 @@ export function DepthcastsApp({
       }
     }
     setActiveEpisode(selected);
+    setShowNotesOpen(false);
     setActiveTab("player");
     syncPlaybackToCloud(
       {
@@ -2107,13 +2112,52 @@ export function DepthcastsApp({
 
       {/* Main Content */}
       <main className="mx-auto max-w-5xl px-4 pt-5">
-        {activeTab === "search" ? (
+        {activeTab === "podcast" && selectedPodcast ? (
+          <PodcastDetailView
+            podcast={selectedPodcast}
+            isFollowed={followedPodcasts.some(
+              (p) => p.feedUrl.toLowerCase() === selectedPodcast.feedUrl.toLowerCase()
+            )}
+            onFollow={async () => {
+              await handleFollowPodcast({
+                feedUrl: selectedPodcast.feedUrl,
+                podcastTitle: selectedPodcast.title,
+                author: selectedPodcast.author,
+                artworkUrl: selectedPodcast.artworkUrl,
+                queueLatestNow: false,
+              });
+            }}
+            onUnfollow={async () => {
+              const match = followedPodcasts.find(
+                (p) => p.feedUrl.toLowerCase() === selectedPodcast.feedUrl.toLowerCase()
+              );
+              const targetId = match?.id || selectedPodcast.followedId;
+              if (targetId) {
+                await handleUnfollowPodcast(targetId);
+              }
+            }}
+            onBack={() => setActiveTab(selectedPodcast.returnTab)}
+            onSelectEpisode={(ep) => handleSelectEpisode(ep)}
+            onAddToQueue={handleAddToQueue}
+            isEpisodeInQueue={isEpisodeInQueue}
+          />
+        ) : activeTab === "search" ? (
           <DiscoverView
             onSelectEpisode={handleSelectEpisode}
             onAddToQueue={handleAddToQueue}
             isEpisodeInQueue={isEpisodeInQueue}
             followedFeedUrls={new Set(followedPodcasts.map((p) => p.feedUrl.toLowerCase()))}
             onFollowPodcast={handleFollowPodcast}
+            onOpenPodcast={(pod) => {
+              setSelectedPodcast({
+                feedUrl: pod.feedUrl,
+                title: pod.title,
+                author: pod.author,
+                artworkUrl: pod.artworkUrl,
+                returnTab: "search",
+              });
+              setActiveTab("podcast");
+            }}
           />
         ) : activeTab === "following" ? (
           <FollowingView
@@ -2125,6 +2169,16 @@ export function DepthcastsApp({
             onUnfollow={handleUnfollowPodcast}
             onCheckForNewEpisodes={handleCheckForNewEpisodes}
             onOpenNextUp={() => setActiveTab("next-up")}
+            onOpenPodcast={(show) => {
+              setSelectedPodcast({
+                feedUrl: show.feedUrl,
+                title: show.podcastTitle,
+                artworkUrl: show.artworkUrl,
+                followedId: show.id,
+                returnTab: "following",
+              });
+              setActiveTab("podcast");
+            }}
           />
         ) : activeTab === "playlists" ? (
           <PlaylistsView
@@ -2209,10 +2263,10 @@ export function DepthcastsApp({
             isEpisodeInQueue={isEpisodeInQueue}
           />
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-4 pb-44">
             {playerLayout === "artwork" ? (
               /* Clean Centered Artwork Hero — Play Controls stay pinned consistently at the bottom */
-              <section className="mx-auto flex min-h-[calc(100vh-18rem)] max-w-xl flex-col items-center justify-center rounded-3xl border border-white/10 bg-gradient-to-b from-indigo-500/10 via-white/[0.03] to-transparent px-4 py-8 pb-36 text-center sm:px-8">
+              <section className="mx-auto flex max-w-xl flex-col items-center justify-center rounded-3xl border border-white/10 bg-gradient-to-b from-indigo-500/10 via-white/[0.03] to-transparent px-4 py-8 text-center sm:px-8">
                 <div className="relative">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
@@ -2236,19 +2290,14 @@ export function DepthcastsApp({
                 <h2 className="mt-1.5 max-w-lg text-lg font-bold text-white sm:text-2xl">
                   {activeEpisode.title}
                 </h2>
-                {activeEpisode.description && (
-                  <p className="mt-2.5 line-clamp-3 max-w-md text-xs leading-relaxed text-slate-400 sm:text-sm">
-                    {activeEpisode.description}
-                  </p>
-                )}
               </section>
             ) : (
-              /* Transcript, Highlights, or Split Layout — Player slides under at bottom of screen */
+              /* Transcript, Highlights, or Split Layout — Player pinned at bottom of screen */
               <div
                 className={
                   playerLayout === "split"
-                    ? "grid gap-6 pb-36 lg:grid-cols-[260px_1fr] lg:items-start"
-                    : "space-y-5 pb-36"
+                    ? "grid gap-6 lg:grid-cols-[260px_1fr] lg:items-start"
+                    : "space-y-5"
                 }
               >
                 {playerLayout === "split" ? (
@@ -2351,6 +2400,81 @@ export function DepthcastsApp({
                 />
               </div>
             )}
+
+            {/* Collapsible Show Notes Section below the Podcast Player */}
+            <section
+              className={`rounded-2xl border border-white/10 bg-white/[0.03] ${
+                playerLayout === "artwork" ? "mx-auto max-w-xl" : ""
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => setShowNotesOpen((open) => !open)}
+                aria-expanded={showNotesOpen}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition hover:bg-white/[0.03]"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-semibold tracking-wider text-indigo-300 uppercase">
+                  <FileText className="h-4 w-4" />
+                  Show Notes
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                  <span>{showNotesOpen ? "Hide" : "Expand"}</span>
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${showNotesOpen ? "rotate-180" : ""}`}
+                  />
+                </span>
+              </button>
+
+              {showNotesOpen && (
+                <div className="space-y-3 border-t border-white/10 px-4 py-3.5 text-xs text-slate-300 sm:text-sm">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                    {activeEpisode.pubDate && (
+                      <span>
+                        Published{" "}
+                        {Number.isFinite(Date.parse(activeEpisode.pubDate))
+                          ? new Date(activeEpisode.pubDate).toLocaleDateString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              year: "numeric",
+                            })
+                          : activeEpisode.pubDate}
+                      </span>
+                    )}
+                    {activeEpisode.durationSec ? (
+                      <span>· {formatDurationSec(activeEpisode.durationSec)}</span>
+                    ) : null}
+                  </div>
+
+                  {activeEpisode.description ? (
+                    <div className="space-y-2">
+                      {activeEpisode.description.split(/\n+/).map((para, idx) => (
+                        <p key={idx} className="leading-relaxed text-slate-200">
+                          {para.split(/(https?:\/\/[^\s<>()]+)/g).map((part, pIdx) =>
+                            /^https?:\/\//.test(part) ? (
+                              <a
+                                key={pIdx}
+                                href={part}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="break-all text-indigo-300 underline decoration-indigo-400/50 underline-offset-2 hover:text-indigo-200"
+                              >
+                                {part}
+                              </a>
+                            ) : (
+                              <React.Fragment key={pIdx}>{part}</React.Fragment>
+                            )
+                          )}
+                        </p>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-400">
+                      No show notes were provided in this episode&apos;s RSS feed.
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
           </div>
         )}
       </main>
