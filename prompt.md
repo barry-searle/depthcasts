@@ -114,3 +114,49 @@ Build a lightweight, mobile-first Progressive Web App (PWA) for listening to pod
 - on the player page I should be able to see the show notes for the episode I am currently listening to in a collapsible section below the podcast player.  
 - when I click unpack, the microphone shoud open. I should not have to click to open the mic.
 
+
+## Changelist 3.0
+
+You are a senior full-stack and PWA engineer working in `~/development/depthcasts/`.
+Your goal is to refactor Depthcasts so its everyday listening UX, information architecture, and queue mechanics feel as crisp and intuitive as **Pocket Casts**, while elevating **Transcripts & "Unpack"** (pausing an episode to search, question, fact-check, or debate what was said using full-transcript LLM context) as a first-class workflow.
+
+Keep the stack lightweight, fast, and aligned with our Cloud Run deployment (`depthcasts.com`).
+
+### Step 1: Codebase Audit & Route Mapping
+1. Inspect the repository structure, frontend framework, state management, service worker setup, and backend transcript/Whisper endpoints.
+2. Map all existing routes, components, and state stores to Pocket Casts' core surfaces:
+   - `Podcasts` (subscriptions grid, unplayed badges, show detail, smart filters)
+   - `Up Next` (active queue + collapsible Recently Finished tray)
+   - `Discover / Search` (shows, episodes, and full-text transcript search)
+   - `Profile / History` (full listening history, storage/cache management, Unpack logs)
+   - `Now Playing` (persistent mini-player + expandable full-screen player + Unpack drawer)
+
+### Step 2: Refactor `Up Next` & Listening History to Match Pocket Casts
+1. Update `Up Next` to support:
+   - Drag-and-drop (and accessible keyboard/button) queue reordering.
+   - Quick actions on every episode: `Play Next`, `Play Last`, `Remove from Queue`.
+   - Automatic removal from `Up Next` when an episode finishes, appending it to Listening History.
+   - A persistent pinned mini-player anchored above the primary navigation bar.
+2. Keep the last 10 completed episodes on the `Up Next` screen inside a compact, **collapsible "Recently Finished" tray** (collapsed or compact by default so `Up Next` stays focused, while allowing one-tap undo or immediate **Unpack** review).
+3. Move unbounded chronological listening history to the `Profile / History` view with search and filter support.
+
+### Step 3: Lightweight PWA Offline Caching (Audio + Transcripts)
+1. Implement/update the Service Worker + Cache API + IndexedDB layer:
+   - Request persistent storage (`navigator.storage.persist()`) where supported.
+   - When the app is open, automatically pre-cache both the **audio file** and **structured transcript** for the **next 1–2 episodes** in `Up Next`.
+   - Automatically evict unpinned completed episodes from the offline cache to stay well within mobile browser storage quotas.
+   - Preserve a manual **"Keep Offline"** toggle per episode that pins both audio and transcript until unpinned.
+
+### Step 4: Elevate Transcripts & "Unpack" as First-Class Primitives
+1. **Transcript Status Badges:** Display clear, subtle metadata badges on every episode row (`Unpack Ready`, `Transcribing…`, or `Transcribe`) wired to the existing pre-ingested transcript store and async Cloud Run Whisper pipeline (preserving audio-hash deduplication).
+2. **Cross-Episode Transcript Search:** Ensure `Discover / Search` queries indexed transcripts so users can search exact phrases ("find what was said") and jump straight to that timestamp.
+3. **Now Playing + Unpack Loop:**
+   - Mirror Pocket Casts' clean `Now Playing` layout (artwork, scrubber, 15s/30s skip, speed, sleep timer, Up Next drawer).
+   - Add a live, clickable timestamp-synced **Transcript** view and a prominent one-tap (and optional voice-triggered) **Unpack** button on both the `Now Playing` screen and mini-player.
+   - Tapping **Unpack** should smoothly pause playback, open the Unpack Q&A/debate drawer, and seed the LLM context with the full episode transcript, speaker/timestamp metadata, and the user's exact playback timestamp.
+
+### Step 5: Deliverable & Verification
+After making the changes, output:
+1. A concise **Diff Summary** grouped by architectural area (`Navigation`, `Up Next & History`, `Offline PWA Cache`, `Transcripts & Unpack`).
+2. A **Verification Checklist** covering queue reordering, history rollover, offline cache behavior, transcript badge states, and end-to-end Unpack context injection.
+

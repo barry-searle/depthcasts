@@ -16,6 +16,7 @@ import {
   AlertCircle,
   Calendar,
   Maximize2,
+  ArrowUpToLine,
 } from "lucide-react";
 import { EpisodeRecord, RssFeedEpisode, RssFeedResult } from "@/lib/types";
 import { formatDurationSec } from "@/lib/time";
@@ -24,6 +25,11 @@ import {
   ShowNotesModal,
   ShowNotesPopupData,
 } from "./ShowNotesModal";
+import type { QueueItem } from "./NextUpView";
+import {
+  TranscriptStatusBadge,
+  deriveTranscriptBadgeState,
+} from "./TranscriptStatusBadge";
 
 export interface SelectedPodcastTarget {
   feedUrl: string;
@@ -41,7 +47,9 @@ interface PodcastDetailViewProps {
   onUnfollow: () => Promise<void>;
   onBack: () => void;
   onSelectEpisode: (episode: EpisodeRecord) => void;
-  onAddToQueue: (episode: EpisodeRecord) => void;
+  onAddToQueue: (episode: EpisodeRecord, position?: "next" | "last") => void;
+  libraryEpisodes?: EpisodeRecord[];
+  queue?: QueueItem[];
   isEpisodeInQueue: (candidate: {
     id?: string;
     guid?: string;
@@ -70,6 +78,8 @@ export function PodcastDetailView({
   onBack,
   onSelectEpisode,
   onAddToQueue,
+  libraryEpisodes = [],
+  queue = [],
   isEpisodeInQueue,
 }: PodcastDetailViewProps) {
   const [feed, setFeed] = useState<RssFeedResult | null>(null);
@@ -136,7 +146,7 @@ export function PodcastDetailView({
     });
   };
 
-  const ingestEpisode = async (ep: RssFeedEpisode, mode: "play" | "queue") => {
+  const ingestEpisode = async (ep: RssFeedEpisode, mode: "play" | "queue_next" | "queue_last") => {
     const key = ep.guid || ep.audioUrl;
     setIngestingGuid(key);
     try {
@@ -160,8 +170,10 @@ export function PodcastDetailView({
       if (!res.ok || !data.episode) {
         throw new Error(data.error || "Failed to load episode.");
       }
-      if (mode === "queue") {
-        onAddToQueue(data.episode);
+      if (mode === "queue_next") {
+        onAddToQueue(data.episode, "next");
+      } else if (mode === "queue_last") {
+        onAddToQueue(data.episode, "last");
       } else {
         onSelectEpisode(data.episode);
       }
@@ -320,6 +332,20 @@ export function PodcastDetailView({
               });
               const notesExpanded = expandedNotesGuids.has(key);
               const pubLabel = formatPubDate(ep.pubDate);
+              const matchedLibrary = libraryEpisodes.find(
+                (le) =>
+                  (ep.guid && le.guid === ep.guid) ||
+                  (ep.audioUrl && le.audioUrl === ep.audioUrl) ||
+                  le.title.toLowerCase() === ep.title.toLowerCase()
+              );
+              const matchedQueue = matchedLibrary
+                ? queue.find((q) => q.episodeId === matchedLibrary.id)
+                : undefined;
+              const badgeState = deriveTranscriptBadgeState({
+                segmentCount: matchedLibrary?.segments.length,
+                transcriptStatus: matchedLibrary?.transcriptStatus,
+                queueStatus: matchedQueue?.status,
+              });
 
               return (
                 <article
@@ -329,7 +355,19 @@ export function PodcastDetailView({
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1">
                       <h4 className="text-sm font-bold text-white">{ep.title}</h4>
-                      <div className="mt-1 flex flex-wrap items-center gap-2.5 text-[11px] text-slate-400">
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                        <TranscriptStatusBadge
+                          state={badgeState}
+                          progressPct={matchedQueue?.progressPct}
+                          segmentCount={matchedLibrary?.segments.length}
+                          disabled={isBusy}
+                          onRequestTranscribe={
+                            badgeState === "untranscribed"
+                              ? () => void ingestEpisode(ep, "queue_last")
+                              : undefined
+                          }
+                          compact
+                        />
                         {pubLabel && (
                           <span className="inline-flex items-center gap-1">
                             <Calendar className="h-3 w-3 text-slate-500" />
@@ -356,7 +394,7 @@ export function PodcastDetailView({
                       )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-start">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-start">
                       <button
                         type="button"
                         disabled={isBusy}
@@ -373,9 +411,21 @@ export function PodcastDetailView({
 
                       <button
                         type="button"
+                        disabled={isBusy}
+                        onClick={() => ingestEpisode(ep, "queue_next")}
+                        title="Play Next (insert at top of Up Next)"
+                        className="inline-flex items-center gap-1 rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-2.5 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 disabled:opacity-50"
+                      >
+                        <ArrowUpToLine className="h-3.5 w-3.5" />
+                        Next
+                      </button>
+
+                      <button
+                        type="button"
                         disabled={isBusy || inQueue}
-                        onClick={() => ingestEpisode(ep, "queue")}
-                        className={`inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-55 ${
+                        onClick={() => ingestEpisode(ep, "queue_last")}
+                        title="Play Last (append to end of Up Next)"
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold transition disabled:opacity-55 ${
                           inQueue
                             ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
                             : "border-white/15 bg-white/5 text-slate-200 hover:bg-white/10"
@@ -389,7 +439,7 @@ export function PodcastDetailView({
                         ) : (
                           <>
                             <ListPlus className="h-3.5 w-3.5" />
-                            Up Next
+                            Last
                           </>
                         )}
                       </button>

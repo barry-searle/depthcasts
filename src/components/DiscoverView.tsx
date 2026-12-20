@@ -15,10 +15,16 @@ import {
   FileText,
   Clock,
   Maximize2,
+  Sparkles,
+  ArrowUpToLine,
 } from "lucide-react";
 import { EpisodeRecord } from "@/lib/types";
 import { formatDurationSec, formatTimeMs } from "@/lib/time";
 import { ShowNotesModal, ShowNotesPopupData } from "./ShowNotesModal";
+import {
+  TranscriptStatusBadge,
+  deriveTranscriptBadgeState,
+} from "./TranscriptStatusBadge";
 import type {
   EpisodeSearchResult,
   LocalTranscriptMatch,
@@ -27,7 +33,8 @@ import type {
 
 interface DiscoverViewProps {
   onSelectEpisode: (episode: EpisodeRecord, seekToMs?: number) => void;
-  onAddToQueue: (episode: EpisodeRecord) => void;
+  onUnpackAtTimestamp?: (episode: EpisodeRecord, timestampMs: number) => void;
+  onAddToQueue: (episode: EpisodeRecord, position?: "next" | "last") => void;
   isEpisodeInQueue: (candidate: {
     id?: string;
     guid?: string;
@@ -67,12 +74,14 @@ const QUICK_TAGS = ["LLMs", "Startups", "Geopolitics", "Investing", "Neuroscienc
 
 export function DiscoverView({
   onSelectEpisode,
+  onUnpackAtTimestamp,
   onAddToQueue,
   isEpisodeInQueue,
   followedFeedUrls,
   onFollowPodcast,
   onOpenPodcast,
 }: DiscoverViewProps) {
+  const [searchScope, setSearchScope] = useState<"all" | "transcripts" | "podcasts" | "episodes">("all");
   // Primary search state (default input ready to search podcasts by name/host/topic)
   const [searchQuery, setSearchQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
@@ -263,7 +272,10 @@ export function DiscoverView({
     }
   };
 
-  const handleIngestSearchEpisode = async (ep: EpisodeSearchResult, mode: "play" | "queue") => {
+  const handleIngestSearchEpisode = async (
+    ep: EpisodeSearchResult,
+    mode: "play" | "queue_next" | "queue_last"
+  ) => {
     if (!ep.audioUrl) return;
     const key = ep.guid || ep.audioUrl;
     setIngestingKey(key);
@@ -284,7 +296,8 @@ export function DiscoverView({
       });
       const data = (await res.json()) as { episode?: EpisodeRecord };
       if (res.ok && data.episode) {
-        if (mode === "queue") onAddToQueue(data.episode);
+        if (mode === "queue_next") onAddToQueue(data.episode, "next");
+        else if (mode === "queue_last") onAddToQueue(data.episode, "last");
         else onSelectEpisode(data.episode);
       }
     } finally {
@@ -392,7 +405,7 @@ export function DiscoverView({
 
       {showingSearchResults ? (
         <div className="space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-xs font-semibold tracking-wider text-slate-400 uppercase">
               Results for “{submittedQuery}”
             </h2>
@@ -408,15 +421,121 @@ export function DiscoverView({
             </button>
           </div>
 
+          {/* Search Scope Pills: All / Transcripts ("What was said") / Podcasts / Episodes */}
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                { id: "all", label: "All Results" },
+                { id: "transcripts", label: `Transcripts (${localMatches.length})` },
+                { id: "podcasts", label: `Podcasts (${searchPodcasts.length})` },
+                { id: "episodes", label: `Episodes (${searchEpisodes.length})` },
+              ] as const
+            ).map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setSearchScope(pill.id)}
+                className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                  searchScope === pill.id
+                    ? "bg-indigo-500 text-white"
+                    : "border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
+
           {isSearching ? (
             <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-300">
               <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
-              Searching podcasts &amp; episodes…
+              Searching podcasts, episodes &amp; transcripts…
             </div>
           ) : (
             <>
+              {/* Cross-Episode Transcript Matches ("Find what was said") — Elevated First */}
+              {(searchScope === "all" || searchScope === "transcripts") &&
+                localMatches.length > 0 && (
+                  <section className="space-y-2.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-emerald-300 uppercase">
+                      <FileText className="h-3.5 w-3.5" />
+                      In Transcripts — What Was Said ({localMatches.length})
+                    </h3>
+                    {localMatches.map((m) => (
+                      <div
+                        key={m.episode.id}
+                        className="rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.05] p-3.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="truncate text-[11px] font-semibold text-emerald-300 uppercase">
+                                {m.episode.podcastTitle}
+                              </p>
+                              <TranscriptStatusBadge
+                                state={deriveTranscriptBadgeState({
+                                  segmentCount: m.episode.segments.length,
+                                  transcriptStatus: m.episode.transcriptStatus,
+                                })}
+                                segmentCount={m.episode.segments.length}
+                                compact
+                              />
+                            </div>
+                            <p className="truncate text-sm font-semibold text-white">
+                              {m.episode.title}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSelectEpisode(m.episode, m.matchingSegments[0]?.startMs)
+                            }
+                            className="shrink-0 rounded-xl bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
+                          >
+                            Jump In
+                          </button>
+                        </div>
+                        {m.matchingSegments.slice(0, 3).map((seg, i) => (
+                          <div
+                            key={i}
+                            className="mt-2 flex items-start justify-between gap-2 rounded-xl bg-black/30 p-2.5 text-xs text-slate-300"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => onSelectEpisode(m.episode, seg.startMs)}
+                              className="min-w-0 flex-1 text-left hover:text-white"
+                            >
+                              <span className="mr-2 rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                                {formatTimeMs(seg.startMs)}
+                              </span>
+                              {seg.speaker && (
+                                <span className="mr-1.5 font-semibold text-indigo-300">
+                                  {seg.speaker}:
+                                </span>
+                              )}
+                              <span>{seg.text}</span>
+                            </button>
+                            {onUnpackAtTimestamp && (
+                              <button
+                                type="button"
+                                onClick={() => onUnpackAtTimestamp(m.episode, seg.startMs)}
+                                title="Jump to this moment and Unpack"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                              >
+                                <Sparkles className="h-3 w-3" />
+                                Unpack
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </section>
+                )}
+
               {/* Matching Podcasts */}
-              {searchPodcasts.length > 0 && (
+              {(searchScope === "all" || searchScope === "podcasts") &&
+                searchPodcasts.length > 0 && (
                 <section className="space-y-3">
                   <h3 className="text-xs font-semibold tracking-wider text-indigo-300 uppercase">
                     Podcasts ({searchPodcasts.length})
@@ -479,7 +598,8 @@ export function DiscoverView({
               )}
 
               {/* Matching Episodes */}
-              {searchEpisodes.length > 0 && (
+              {(searchScope === "all" || searchScope === "episodes") &&
+                searchEpisodes.length > 0 && (
                 <section className="space-y-2.5">
                   <h3 className="text-xs font-semibold tracking-wider text-sky-300 uppercase">
                     Episodes ({searchEpisodes.length})
@@ -543,66 +663,28 @@ export function DiscoverView({
                           </button>
                           <button
                             type="button"
+                            disabled={busy}
+                            onClick={() => handleIngestSearchEpisode(ep, "queue_next")}
+                            title="Play Next (insert at top of Up Next)"
+                            className="inline-flex items-center gap-1 rounded-xl border border-indigo-400/35 bg-indigo-500/10 px-2.5 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/20 disabled:opacity-50"
+                          >
+                            <ArrowUpToLine className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Next</span>
+                          </button>
+                          <button
+                            type="button"
                             disabled={busy || inQueue}
-                            onClick={() => handleIngestSearchEpisode(ep, "queue")}
+                            onClick={() => handleIngestSearchEpisode(ep, "queue_last")}
+                            title="Play Last (append to end of Up Next)"
                             className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-2.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10 disabled:opacity-50"
                           >
                             {inQueue ? <Check className="h-3.5 w-3.5" /> : <ListPlus className="h-3.5 w-3.5" />}
-                            {inQueue ? "Queued" : "Up Next"}
+                            {inQueue ? "Queued" : "Last"}
                           </button>
                         </div>
                       </div>
                     );
                   })}
-                </section>
-              )}
-
-              {/* Local Transcript Matches */}
-              {localMatches.length > 0 && (
-                <section className="space-y-2.5">
-                  <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wider text-emerald-300 uppercase">
-                    <FileText className="h-3.5 w-3.5" />
-                    Matches in Your Library ({localMatches.length})
-                  </h3>
-                  {localMatches.map((m) => (
-                    <div
-                      key={m.episode.id}
-                      className="rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.05] p-3.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate text-[11px] font-semibold text-emerald-300 uppercase">
-                            {m.episode.podcastTitle}
-                          </p>
-                          <p className="truncate text-sm font-semibold text-white">
-                            {m.episode.title}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSelectEpisode(m.episode, m.matchingSegments[0]?.startMs)
-                          }
-                          className="shrink-0 rounded-xl bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30"
-                        >
-                          Jump In
-                        </button>
-                      </div>
-                      {m.matchingSegments.slice(0, 2).map((seg, i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => onSelectEpisode(m.episode, seg.startMs)}
-                          className="mt-2 block w-full rounded-xl bg-black/30 p-2 text-left text-xs text-slate-300 hover:bg-black/45"
-                        >
-                          <span className="mr-2 font-mono text-[10px] text-emerald-300">
-                            {formatTimeMs(seg.startMs)}
-                          </span>
-                          {seg.text}
-                        </button>
-                      ))}
-                    </div>
-                  ))}
                 </section>
               )}
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Library,
   Radio,
@@ -48,11 +48,21 @@ import { SentimentView } from "./SentimentView";
 import { ListenedEpisodeEntry, NextUpView, QueueItem } from "./NextUpView";
 import { SettingsView } from "./SettingsView";
 import { TranscriptView } from "./TranscriptView";
-import { AudioPlayerBar } from "./AudioPlayerBar";
+import { AudioPlayerBar, SleepTimerSelection } from "./AudioPlayerBar";
 import { PauseAndUnpackDrawer } from "./PauseAndUnpackDrawer";
 import { ListeningSummaryModal } from "./ListeningSummaryModal";
 import { FormattedShowNotes, ShowNotesModal } from "./ShowNotesModal";
+import { UpNextDrawer } from "./UpNextDrawer";
 import { IconTooltipButton } from "./IconTooltipButton";
+import {
+  OfflineStorageSummary,
+  clearUnpinnedOfflineCache,
+  evictCompletedEpisodeIfUnpinned,
+  getOfflineStorageSummary,
+  requestPersistentStorage,
+  setEpisodeKeepOffline,
+  syncUpNextOfflineCache,
+} from "@/lib/offline-cache";
 import {
   DEFAULT_VOICE_SETTINGS,
   VoiceSettings,
@@ -109,6 +119,12 @@ export function DepthcastsApp({
   const [showNotesModalOpen, setShowNotesModalOpen] = useState(false);
   const [loadingFullShowNotes, setLoadingFullShowNotes] = useState(false);
   const showNotesFetchedIdsRef = useRef<Set<string>>(new Set());
+  const [upNextDrawerOpen, setUpNextDrawerOpen] = useState(false);
+  const [sleepTimerMode, setSleepTimerMode] = useState<"off" | "countdown" | "end_of_episode">("off");
+  const [sleepTimerRemainingSec, setSleepTimerRemainingSec] = useState<number>(0);
+  const sleepTimerModeRef = useRef(sleepTimerMode);
+  sleepTimerModeRef.current = sleepTimerMode;
+  const [offlineSummary, setOfflineSummary] = useState<OfflineStorageSummary | null>(null);
   const [playerLayout, setPlayerLayout] = useState<PlayerLayout>("artwork");
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [transcriptAutoScroll, setTranscriptAutoScroll] = useState(false);
@@ -1056,14 +1072,21 @@ export function DepthcastsApp({
   );
 
   const handleAddToQueue = useCallback(
-    (ep: EpisodeRecord) => {
+    (ep: EpisodeRecord, position: "next" | "last" = "last") => {
       const existing = episodesRef.current.find((e) => isSameEpisodeClient(e, ep));
       const canonical = upsertEpisodeInState(ep);
       const targetId = existing?.id || canonical.id;
       const hasSegments = (existing?.segments.length || 0) > 0 || ep.segments.length > 0;
 
       setQueue((prev) => {
-        if (prev.some((q) => q.episodeId === targetId)) return prev;
+        const existingIdx = prev.findIndex((q) => q.episodeId === targetId);
+        if (existingIdx >= 0) {
+          const item = prev[existingIdx];
+          const without = prev.filter((_, i) => i !== existingIdx);
+          const reordered = position === "next" ? [item, ...without] : [...without, item];
+          syncPlaybackToCloud(buildNextUpSyncPayload(reordered), true);
+          return reordered;
+        }
         if (!hasSegments) {
           fetch("/api/episodes/queue", {
             method: "POST",
@@ -1076,15 +1099,14 @@ export function DepthcastsApp({
             }),
           }).catch(() => {});
         }
-        const nextQueue: QueueItem[] = [
-          ...prev,
-          {
-            episodeId: targetId,
-            status: hasSegments ? "ready" : "queued",
-            progressPct: hasSegments ? 100 : 0,
-            statusMessage: hasSegments ? "Ready" : "Queued",
-          },
-        ];
+        const newItem: QueueItem = {
+          episodeId: targetId,
+          status: hasSegments ? "ready" : "queued",
+          progressPct: hasSegments ? 100 : 0,
+          statusMessage: hasSegments ? "Ready" : "Queued",
+        };
+        const nextQueue: QueueItem[] =
+          position === "next" ? [newItem, ...prev] : [...prev, newItem];
         syncPlaybackToCloud(
           {
             addLibraryEpisodeId: targetId,
@@ -1186,6 +1208,11 @@ export function DepthcastsApp({
       true
     );
 
+    // Auto-evict unpinned completed episode from offline cache
+    void evictCompletedEpisodeIfUnpinned(epId).then(() =>
+      getOfflineStorageSummary().then(setOfflineSummary).catch(() => {})
+    );
+
     if (nextEp) {
       setActiveEpisode(nextEp);
       setCurrentTimeMs(0);
@@ -1194,46 +1221,209 @@ export function DepthcastsApp({
 
   const handleEpisodeEnded = useCallback(() => {
     setIsPlaying(false);
+    const epId = activeEpisode.id;
     const audio = audioRef.current;
     const finalDur =
       (audio && Number.isFinite(audio.duration) && audio.duration > 0
         ? Math.round(audio.duration * 1000)
         : durationMs) || Math.round((activeEpisode.durationSec || 0) * 1000);
 
+    // Mark completed & automatically remove from Up Next queue
+    setPlayedEpisodeIds((prev) => {
+      const next = new Set(prev);
+      next.add(epId);
+      return next;
+    });
+
+    const currentIdx = queue.findIndex((q) => q.episodeId === epId);
+    const remainingQueue = queue.filter((q) => q.episodeId !== epId);
+    const nextItem =
+      currentIdx >= 0
+        ? remainingQueue[currentIdx] || remainingQueue[0]
+        : remainingQueue[0];
+
+    setQueue(remainingQueue);
+    const queueSync = buildNextUpSyncPayload(remainingQueue);
+    const nextEp = nextItem
+      ? episodesRef.current.find((e) => e.id === nextItem.episodeId)
+      : undefined;
+
     syncPlaybackToCloud(
       {
-        episodeId: activeEpisode.id,
+        episodeId: epId,
         positionMs: finalDur,
         durationMs: finalDur,
         completed: true,
         sessionEnded: true,
-        lastEpisodeId: activeEpisode.id,
+        markPlayedEpisodeId: epId,
+        lastEpisodeId: nextEp?.id || epId,
+        ...queueSync,
       },
       true
     );
 
-    if (queue.length === 0) return;
+    // Auto-evict unpinned completed episode from offline cache
+    void evictCompletedEpisodeIfUnpinned(epId).then(() =>
+      getOfflineStorageSummary().then(setOfflineSummary).catch(() => {})
+    );
 
-    const currentIdx = queue.findIndex((q) => q.episodeId === activeEpisode.id);
-    const nextItem =
-      currentIdx >= 0
-        ? queue[currentIdx + 1]
-        : queue[0];
-    if (!nextItem) return;
+    // Honor "End of Episode" sleep timer: pause cleanly without advancing playback
+    if (sleepTimerModeRef.current === "end_of_episode") {
+      setSleepTimerMode("off");
+      setSleepTimerRemainingSec(0);
+      return;
+    }
 
-    const nextEp = episodesRef.current.find((e) => e.id === nextItem.episodeId);
     if (!nextEp) return;
 
     setActiveEpisode(nextEp);
     setCurrentTimeMs(0);
     setTimeout(() => {
-      const audio = audioRef.current;
-      if (audio) {
-        audio.currentTime = 0;
-        audio.play().catch(() => {});
+      const el = audioRef.current;
+      if (el) {
+        el.currentTime = 0;
+        el.play().catch(() => {});
       }
     }, 150);
-  }, [activeEpisode.durationSec, activeEpisode.id, durationMs, queue, syncPlaybackToCloud]);
+  }, [activeEpisode.durationSec, activeEpisode.id, buildNextUpSyncPayload, durationMs, queue, syncPlaybackToCloud]);
+
+  const handleUndoCompleted = useCallback(
+    (ep: EpisodeRecord) => {
+      setPlayedEpisodeIds((prev) => {
+        const next = new Set(prev);
+        next.delete(ep.id);
+        return next;
+      });
+      syncPlaybackToCloud(
+        {
+          episodeId: ep.id,
+          completed: false,
+          positionMs: 0,
+        },
+        true
+      );
+      handleAddToQueue(ep, "next");
+    },
+    [handleAddToQueue, syncPlaybackToCloud]
+  );
+
+  // Sleep Timer countdown effect
+  useEffect(() => {
+    if (sleepTimerMode !== "countdown") return;
+    if (sleepTimerRemainingSec <= 0) {
+      ensurePodcastPaused();
+      setSleepTimerMode("off");
+      return;
+    }
+    const timer = setInterval(() => {
+      setSleepTimerRemainingSec((prev) => {
+        if (prev <= 1) {
+          ensurePodcastPaused();
+          setSleepTimerMode("off");
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [ensurePodcastPaused, sleepTimerMode, sleepTimerRemainingSec]);
+
+  const handleSelectSleepTimer = useCallback((sel: SleepTimerSelection) => {
+    if (sel.mode === "off") {
+      setSleepTimerMode("off");
+      setSleepTimerRemainingSec(0);
+    } else if (sel.mode === "end_of_episode") {
+      setSleepTimerMode("end_of_episode");
+      setSleepTimerRemainingSec(0);
+    } else {
+      setSleepTimerMode("countdown");
+      setSleepTimerRemainingSec(sel.minutes * 60);
+    }
+  }, []);
+
+  const sleepTimerLabel =
+    sleepTimerMode === "end_of_episode"
+      ? "End"
+      : sleepTimerMode === "countdown" && sleepTimerRemainingSec > 0
+        ? `${Math.ceil(sleepTimerRemainingSec / 60)}m`
+        : null;
+
+  // Request persistent storage on mount & sync offline cache (active + next 2 Up Next episodes)
+  useEffect(() => {
+    void requestPersistentStorage().then(() =>
+      getOfflineStorageSummary().then(setOfflineSummary).catch(() => {})
+    );
+  }, []);
+
+  const queueOrderKey = queue.map((q) => q.episodeId).join(",");
+  const playedIdsKey = Array.from(playedEpisodeIds).sort().join(",");
+  useEffect(() => {
+    const upNextEps = queue
+      .map((q) => episodesRef.current.find((e) => e.id === q.episodeId))
+      .filter((e): e is EpisodeRecord => Boolean(e));
+
+    const timer = setTimeout(() => {
+      void syncUpNextOfflineCache({
+        activeEpisode: activeEpisodeRef.current,
+        upNextEpisodes: upNextEps,
+        completedIds: playedEpisodeIds,
+        maxUpNextPrefetch: 2,
+      })
+        .then(setOfflineSummary)
+        .catch(() => {});
+    }, 1200);
+
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeEpisode.id, activeEpisode.segments.length, queueOrderKey, playedIdsKey]);
+
+  const offlineCachedIds = useMemo(
+    () => new Set((offlineSummary?.cachedEpisodes || []).map((e) => e.episodeId)),
+    [offlineSummary]
+  );
+  const offlinePinnedIds = useMemo(
+    () =>
+      new Set(
+        (offlineSummary?.cachedEpisodes || [])
+          .filter((e) => e.pinned)
+          .map((e) => e.episodeId)
+      ),
+    [offlineSummary]
+  );
+
+  const handleToggleKeepOffline = useCallback(
+    async (ep: EpisodeRecord) => {
+      const nextPinned = !offlinePinnedIds.has(ep.id);
+      await setEpisodeKeepOffline(ep, nextPinned);
+      const summary = await getOfflineStorageSummary();
+      setOfflineSummary(summary);
+    },
+    [offlinePinnedIds]
+  );
+
+  const handleRefreshOfflineCache = useCallback(async () => {
+    const upNextEps = queue
+      .map((q) => episodesRef.current.find((e) => e.id === q.episodeId))
+      .filter((e): e is EpisodeRecord => Boolean(e));
+    const summary = await syncUpNextOfflineCache({
+      activeEpisode: activeEpisodeRef.current,
+      upNextEpisodes: upNextEps,
+      completedIds: playedEpisodeIds,
+      maxUpNextPrefetch: 2,
+    });
+    setOfflineSummary(summary);
+  }, [playedEpisodeIds, queue]);
+
+  const handleClearUnpinnedCache = useCallback(async () => {
+    const summary = await clearUnpinnedOfflineCache();
+    setOfflineSummary(summary);
+  }, []);
+
+  const handleRequestPersistentStorage = useCallback(async () => {
+    await requestPersistentStorage();
+    const summary = await getOfflineStorageSummary();
+    setOfflineSummary(summary);
+  }, []);
 
   const handleDeleteFromLibrary = useCallback(
     async (episodeId: string) => {
@@ -1793,6 +1983,45 @@ export function DepthcastsApp({
     });
   };
 
+  const listenedEpisodes = useMemo<ListenedEpisodeEntry[]>(() => {
+    return episodes
+      .map((ep): ListenedEpisodeEntry | null => {
+        const prog = episodeProgressMap[ep.id] || cloudProgressRef.current[ep.id];
+        const bms = bookmarksByEpisode[ep.id] || [];
+        const isPlayed = playedEpisodeIds.has(ep.id) || Boolean(prog?.completed);
+        const listenedSec =
+          prog?.listenedSec ||
+          (prog?.positionMs ? Math.round(prog.positionMs / 1000) : 0);
+        if (!isPlayed && listenedSec <= 0 && bms.length === 0) return null;
+        return {
+          episode: ep,
+          lastListenedAt:
+            prog?.lastListenedAt || prog?.updatedAt || bms[bms.length - 1]?.createdAt,
+          listenedSec,
+          bookmarkCount: bms.length,
+          questionCount: bms.filter((b) => b.attribute === "Unpack").length,
+          isPlayed,
+        };
+      })
+      .filter((x): x is ListenedEpisodeEntry => Boolean(x))
+      .sort((a, b) => (b.lastListenedAt || "").localeCompare(a.lastListenedAt || ""));
+  }, [bookmarksByEpisode, episodeProgressMap, episodes, playedEpisodeIds]);
+
+  const handleUnpackEpisodeAt = useCallback(
+    (ep: EpisodeRecord, timestampMs?: number) => {
+      if (!isSameEpisodeClient(ep, activeEpisodeRef.current)) {
+        handleSelectEpisode(ep, timestampMs);
+      } else if (typeof timestampMs === "number") {
+        seekToMs(timestampMs);
+      }
+      setTimeout(() => {
+        handlePauseAndArgue(timestampMs);
+      }, 60);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [handlePauseAndArgue, isSameEpisodeClient, seekToMs]
+  );
+
   const leftNavItems: Array<{ id: AppTab; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: "player", label: "Player", icon: <Radio className="h-4 w-4" /> },
     {
@@ -2287,11 +2516,14 @@ export function DepthcastsApp({
             onBack={() => setActiveTab(selectedPodcast.returnTab)}
             onSelectEpisode={(ep) => handleSelectEpisode(ep)}
             onAddToQueue={handleAddToQueue}
+            libraryEpisodes={episodes}
+            queue={queue}
             isEpisodeInQueue={isEpisodeInQueue}
           />
         ) : activeTab === "search" ? (
           <DiscoverView
             onSelectEpisode={handleSelectEpisode}
+            onUnpackAtTimestamp={(ep, ms) => handleUnpackEpisodeAt(ep, ms)}
             onAddToQueue={handleAddToQueue}
             isEpisodeInQueue={isEpisodeInQueue}
             followedFeedUrls={new Set(followedPodcasts.map((p) => p.feedUrl.toLowerCase()))}
@@ -2342,6 +2574,17 @@ export function DepthcastsApp({
             playedCount={playedEpisodeIds.size}
             totalListeningSec={totalListeningSec}
             unpackTurnCount={Math.max(cloudUnpackCount, totalUnpackTurns)}
+            listenedEpisodes={listenedEpisodes}
+            offlineSummary={offlineSummary}
+            offlinePinnedIds={offlinePinnedIds}
+            onRefreshOfflineCache={handleRefreshOfflineCache}
+            onClearUnpinnedCache={handleClearUnpinnedCache}
+            onRequestPersistentStorage={handleRequestPersistentStorage}
+            onToggleKeepOffline={handleToggleKeepOffline}
+            onPlayEpisode={(ep) => handleSelectEpisode(ep)}
+            onUnpackEpisode={(ep) => handleUnpackEpisodeAt(ep)}
+            onOpenListeningSummary={(ep) => setSummaryEpisode(ep)}
+            onUndoCompleted={handleUndoCompleted}
             onOpenAdvancedTab={(tab) => setActiveTab(tab)}
           />
         ) : activeTab === "next-up" ? (
@@ -2361,31 +2604,18 @@ export function DepthcastsApp({
             onClearQueue={handleClearQueue}
             onRetryQueueItem={handleRetryQueueItem}
             onPlayEpisode={(ep) => handleSelectEpisode(ep)}
+            onUnpackEpisode={(ep) => handleUnpackEpisodeAt(ep)}
             onOpenSentimentForEpisode={(ep) => {
               setActiveEpisode(ep);
               setActiveTab("sentiment");
             }}
-            listenedEpisodes={episodes
-              .map((ep): ListenedEpisodeEntry | null => {
-                const prog = episodeProgressMap[ep.id] || cloudProgressRef.current[ep.id];
-                const bms = bookmarksByEpisode[ep.id] || [];
-                const isPlayed = playedEpisodeIds.has(ep.id) || Boolean(prog?.completed);
-                const listenedSec =
-                  prog?.listenedSec ||
-                  (prog?.positionMs ? Math.round(prog.positionMs / 1000) : 0);
-                if (!isPlayed && listenedSec <= 0 && bms.length === 0) return null;
-                return {
-                  episode: ep,
-                  lastListenedAt: prog?.lastListenedAt || prog?.updatedAt || bms[bms.length - 1]?.createdAt,
-                  listenedSec,
-                  bookmarkCount: bms.length,
-                  questionCount: bms.filter((b) => b.attribute === "Unpack").length,
-                  isPlayed,
-                };
-              })
-              .filter((x): x is ListenedEpisodeEntry => Boolean(x))
-              .sort((a, b) => (b.lastListenedAt || "").localeCompare(a.lastListenedAt || ""))}
+            listenedEpisodes={listenedEpisodes}
             onOpenListeningSummary={(ep) => setSummaryEpisode(ep)}
+            onUndoCompleted={handleUndoCompleted}
+            onOpenFullHistory={() => setActiveTab("profile")}
+            offlineCachedIds={offlineCachedIds}
+            offlinePinnedIds={offlinePinnedIds}
+            onToggleKeepOffline={handleToggleKeepOffline}
           />
         ) : activeTab === "sentiment" ? (
           <SentimentView
@@ -2645,9 +2875,9 @@ export function DepthcastsApp({
         )}
       </main>
 
-      {/* Persistent Bottom Docked Audio Player Bar — stays consistently pinned at the bottom across ALL views */}
+      {/* Persistent Bottom Player: Full docked controls on Player tab, compact Pocket Casts Mini-Player on all other tabs */}
       <AudioPlayerBar
-        variant="docked"
+        variant={activeTab === "player" ? "docked" : "mini"}
         visible
         episode={activeEpisode}
         isPlaying={isPlaying}
@@ -2661,9 +2891,27 @@ export function DepthcastsApp({
         onMarkAsPlayed={handleMarkAsPlayed}
         isPlayed={playedEpisodeIds.has(activeEpisode.id)}
         onPauseAndArgue={() => handlePauseAndArgue()}
+        onExpandPlayer={() => setActiveTab("player")}
         isCasting={isCasting}
         castDeviceName={castDeviceName}
         onCastClick={() => (isCasting ? stopCasting() : requestCast())}
+        sleepTimerLabel={sleepTimerLabel}
+        onSelectSleepTimer={handleSelectSleepTimer}
+        queueCount={queue.length}
+        onOpenUpNextDrawer={() => setUpNextDrawerOpen(true)}
+      />
+
+      {/* Up Next Quick Drawer accessible straight from Now Playing */}
+      <UpNextDrawer
+        isOpen={upNextDrawerOpen}
+        onClose={() => setUpNextDrawerOpen(false)}
+        episodes={episodes}
+        activeEpisode={activeEpisode}
+        queue={queue}
+        onPlayEpisode={(ep) => handleSelectEpisode(ep)}
+        onReorderQueue={handleReorderQueue}
+        onRemoveFromQueue={handleRemoveFromQueue}
+        onOpenFullQueue={() => setActiveTab("next-up")}
       />
 
       {/* Unpack AI Drawer (with conversational TTS voice) */}
