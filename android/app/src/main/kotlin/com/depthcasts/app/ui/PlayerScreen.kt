@@ -24,14 +24,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MyLocation
@@ -42,9 +47,13 @@ import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subscriptions
+import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -114,6 +123,12 @@ fun DepthcastsRootScreen(
   onRefreshEpisodes: () -> Unit,
   onSelectEpisode: (EpisodeRecord) -> Unit,
   onReorderNextUp: (Int, Int) -> Unit,
+  onPlayNext: (EpisodeRecord) -> Unit = {},
+  onPlayLast: (EpisodeRecord) -> Unit = {},
+  onRemoveFromQueue: (String) -> Unit = {},
+  onUndoCompleted: (EpisodeRecord) -> Unit = {},
+  onUnpackEpisode: (EpisodeRecord) -> Unit = {},
+  onSelectSleepTimer: (Int?, Boolean) -> Unit = { _, _ -> },
   onSelectTab: (AppTab) -> Unit,
   onSelectLayoutMode: (PlayerLayoutMode) -> Unit,
   onToggleTranscriptAutoScroll: () -> Unit = {},
@@ -144,14 +159,120 @@ fun DepthcastsRootScreen(
     return
   }
 
+  var showNotesPopupEpisode by remember { mutableStateOf<EpisodeRecord?>(null) }
+
   Scaffold(
     containerColor = ObsidianBg,
     contentColor = TextPrimary,
     bottomBar = {
-      NavigationBar(
-        containerColor = ObsidianSurface,
-        contentColor = TextPrimary,
-      ) {
+      Column {
+        // Persistent Pocket Casts-style Mini-Player above NavigationBar when away from Player
+        val miniEp = state.selectedEpisode
+        if (state.activeTab != AppTab.Player && miniEp != null) {
+          val miniFraction = (state.positionMs.toFloat() / state.durationMs.coerceAtLeast(1L).toFloat())
+            .coerceIn(0f, 1f)
+          Surface(
+            color = ObsidianCard,
+            border = BorderStroke(1.dp, ObsidianBorder),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column {
+              LinearProgressIndicator(
+                progress = { miniFraction },
+                color = AccentCyan,
+                trackColor = ObsidianBg,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(2.dp),
+              )
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable { onSelectTab(AppTab.Player) }
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                AsyncImage(
+                  model = miniEp.artworkUrl,
+                  contentDescription = miniEp.title,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ObsidianBg),
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = miniEp.title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = "${miniEp.podcastTitle} · ${formatTimeMs(state.positionMs)}",
+                    fontSize = 11.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                  onClick = onTogglePlayPause,
+                  modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(TextPrimary),
+                ) {
+                  Icon(
+                    imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (state.isPlaying) "Pause" else "Play",
+                    tint = ObsidianBg,
+                    modifier = Modifier.size(22.dp),
+                  )
+                }
+                Spacer(Modifier.width(6.dp))
+                Surface(
+                  onClick = { onOpenUnpack(null) },
+                  shape = RoundedCornerShape(14.dp),
+                  color = Color.Transparent,
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .background(
+                        Brush.horizontalGradient(listOf(AccentIndigo, AccentCyan)),
+                        shape = RoundedCornerShape(14.dp),
+                      )
+                      .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.AutoAwesome,
+                      contentDescription = "Unpack",
+                      tint = Color.White,
+                      modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                      text = "Unpack",
+                      color = Color.White,
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 12.sp,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        NavigationBar(
+          containerColor = ObsidianSurface,
+          contentColor = TextPrimary,
+        ) {
         AppTab.entries.forEach { tab ->
           val icon = when (tab) {
             AppTab.Player -> Icons.Rounded.Headphones
@@ -190,6 +311,7 @@ fun DepthcastsRootScreen(
           }
         }
       }
+      }
     },
   ) { innerPadding ->
     Column(
@@ -213,6 +335,8 @@ fun DepthcastsRootScreen(
           onSkipSeconds = onSkipSeconds,
           onSeekToMs = onSeekToMs,
           onCycleSpeed = onCycleSpeed,
+          onSelectSleepTimer = onSelectSleepTimer,
+          onOpenShowNotes = { ep -> showNotesPopupEpisode = ep },
           onMarkAsPlayed = onMarkAsPlayed,
           onOpenUnpack = onOpenUnpack,
           onAddBookmark = onAddBookmark,
@@ -220,7 +344,7 @@ fun DepthcastsRootScreen(
         )
 
         AppTab.NextUp -> ReorderableNextUpList(
-          episodes = state.nextUpQueue.ifEmpty { state.episodes },
+          episodes = state.nextUpQueue,
           allEpisodes = state.episodes,
           playedEpisodeIds = state.playedEpisodeIds,
           bookmarksByEpisode = state.bookmarksByEpisode,
@@ -230,16 +354,25 @@ fun DepthcastsRootScreen(
           isLoading = state.isLoadingEpisodes,
           onSelectEpisode = onSelectEpisode,
           onReorder = onReorderNextUp,
+          onPlayNext = onPlayNext,
+          onPlayLast = onPlayLast,
+          onRemoveFromQueue = onRemoveFromQueue,
+          onUndoCompleted = onUndoCompleted,
+          onUnpackEpisode = onUnpackEpisode,
           onOpenListeningSummary = onOpenListeningSummary,
           modifier = Modifier.weight(1f),
         )
 
         AppTab.Search, AppTab.Following -> LibraryListContent(
-          title = if (state.activeTab == AppTab.Search) "Search Episodes" else "Followed Shows",
+          title = if (state.activeTab == AppTab.Search) "Discover & Search" else "Followed Shows",
           episodes = state.episodes,
           selectedEpisodeId = state.selectedEpisode?.id,
+          transcribingEpisodeId = state.transcribingEpisodeId,
           isLoading = state.isLoadingEpisodes,
           onSelectEpisode = onSelectEpisode,
+          onPlayNext = onPlayNext,
+          onPlayLast = onPlayLast,
+          onOpenShowNotes = { ep -> showNotesPopupEpisode = ep },
           modifier = Modifier.weight(1f),
         )
 
@@ -253,6 +386,62 @@ fun DepthcastsRootScreen(
         )
       }
     }
+  }
+
+  if (showNotesPopupEpisode != null) {
+    val notesEp = showNotesPopupEpisode!!
+    AlertDialog(
+      onDismissRequest = { showNotesPopupEpisode = null },
+      containerColor = ObsidianSurface,
+      titleContentColor = TextPrimary,
+      textContentColor = TextSecondary,
+      title = {
+        Column {
+          Text(
+            text = "COMPLETE SHOW NOTES",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = AccentCyan,
+          )
+          Spacer(Modifier.height(2.dp))
+          Text(
+            text = notesEp.title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary,
+            maxLines = 2,
+          )
+          Text(
+            text = notesEp.podcastTitle,
+            fontSize = 12.sp,
+            color = TextSecondary,
+          )
+        }
+      },
+      text = {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        ) {
+          Text(
+            text = notesEp.description?.takeIf { it.isNotBlank() }
+              ?: "No show notes were provided in this episode's RSS feed.",
+            fontSize = 13.sp,
+            lineHeight = 20.sp,
+            color = TextPrimary,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = { showNotesPopupEpisode = null },
+          colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo),
+        ) {
+          Text("Close", color = Color.White, fontWeight = FontWeight.SemiBold)
+        }
+      },
+    )
   }
 
   if (state.summaryEpisode != null) {
@@ -480,6 +669,8 @@ private fun PlayerTabContent(
   onSkipSeconds: (Int) -> Unit,
   onSeekToMs: (Long) -> Unit,
   onCycleSpeed: () -> Unit,
+  onSelectSleepTimer: (Int?, Boolean) -> Unit,
+  onOpenShowNotes: (EpisodeRecord) -> Unit,
   onMarkAsPlayed: () -> Unit,
   onOpenUnpack: (Long?) -> Unit,
   onAddBookmark: (Long, String?) -> Unit,
@@ -539,7 +730,7 @@ private fun PlayerTabContent(
         )
         Spacer(Modifier.height(10.dp))
         Row(
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Surface(
@@ -553,9 +744,66 @@ private fun PlayerTabContent(
               fontSize = 12.sp,
               fontWeight = FontWeight.SemiBold,
               color = AccentCyan,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             )
           }
+
+          var sleepExpanded by remember { mutableStateOf(false) }
+          Box {
+            Surface(
+              onClick = { sleepExpanded = true },
+              color = if (state.sleepTimerLabel != null) AccentIndigo.copy(alpha = 0.25f) else ObsidianCard,
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(
+                1.dp,
+                if (state.sleepTimerLabel != null) AccentIndigo else ObsidianBorder,
+              ),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Bedtime,
+                  contentDescription = "Sleep timer",
+                  tint = if (state.sleepTimerLabel != null) AccentCyan else TextSecondary,
+                  modifier = Modifier.size(14.dp),
+                )
+                if (state.sleepTimerLabel != null) {
+                  Spacer(Modifier.width(4.dp))
+                  Text(
+                    text = state.sleepTimerLabel,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AccentCyan,
+                  )
+                }
+              }
+            }
+            DropdownMenu(
+              expanded = sleepExpanded,
+              onDismissRequest = { sleepExpanded = false },
+              containerColor = ObsidianSurface,
+            ) {
+              listOf(
+                Triple("Off", null as Int?, false),
+                Triple("15 minutes", 15, false),
+                Triple("30 minutes", 30, false),
+                Triple("45 minutes", 45, false),
+                Triple("60 minutes", 60, false),
+                Triple("End of episode", null, true),
+              ).forEach { (label, mins, endOfEp) ->
+                DropdownMenuItem(
+                  text = { Text(label, color = TextPrimary, fontSize = 13.sp) },
+                  onClick = {
+                    sleepExpanded = false
+                    onSelectSleepTimer(mins, endOfEp)
+                  },
+                )
+              }
+            }
+          }
+
           Surface(
             onClick = { onAddBookmark(state.positionMs, null) },
             color = AccentCyan.copy(alpha = 0.14f),
@@ -563,7 +811,7 @@ private fun PlayerTabContent(
             border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.45f)),
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Icon(
@@ -578,6 +826,32 @@ private fun PlayerTabContent(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = AccentCyan,
+              )
+            }
+          }
+
+          Surface(
+            onClick = { onOpenShowNotes(episode) },
+            color = ObsidianCard,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, ObsidianBorder),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Description,
+                contentDescription = "Show Notes",
+                tint = TextSecondary,
+                modifier = Modifier.size(14.dp),
+              )
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = "Notes",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
               )
             }
           }
@@ -1057,6 +1331,47 @@ private fun TransportControlsBar(
 }
 
 @Composable
+private fun TranscriptStatusPill(
+  isReady: Boolean,
+  isTranscribing: Boolean,
+  progressPct: Int = 0,
+) {
+  val (bg, border, fg, label) = when {
+    isReady -> listOf(
+      Color(0xFF10B981).copy(alpha = 0.16f),
+      Color(0xFF34D399).copy(alpha = 0.45f),
+      Color(0xFF6EE7B7),
+      "Unpack Ready",
+    )
+    isTranscribing -> listOf(
+      AccentIndigo.copy(alpha = 0.22f),
+      AccentIndigo.copy(alpha = 0.55f),
+      AccentCyan,
+      if (progressPct in 1..99) "Transcribing $progressPct%" else "Transcribing…",
+    )
+    else -> listOf(
+      AccentAmber.copy(alpha = 0.14f),
+      AccentAmber.copy(alpha = 0.4f),
+      AccentAmber,
+      "Transcribe",
+    )
+  }
+  Surface(
+    color = bg as Color,
+    shape = RoundedCornerShape(10.dp),
+    border = BorderStroke(1.dp, border as Color),
+  ) {
+    Text(
+      text = label as String,
+      fontSize = 10.sp,
+      fontWeight = FontWeight.Bold,
+      color = fg as Color,
+      modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+    )
+  }
+}
+
+@Composable
 private fun ReorderableNextUpList(
   episodes: List<EpisodeRecord>,
   allEpisodes: List<EpisodeRecord> = emptyList(),
@@ -1068,23 +1383,32 @@ private fun ReorderableNextUpList(
   isLoading: Boolean,
   onSelectEpisode: (EpisodeRecord) -> Unit,
   onReorder: (Int, Int) -> Unit,
+  onPlayNext: (EpisodeRecord) -> Unit = {},
+  onPlayLast: (EpisodeRecord) -> Unit = {},
+  onRemoveFromQueue: (String) -> Unit = {},
+  onUndoCompleted: (EpisodeRecord) -> Unit = {},
+  onUnpackEpisode: (EpisodeRecord) -> Unit = {},
   onOpenListeningSummary: (EpisodeRecord) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var draggingIndex by remember { mutableStateOf<Int?>(null) }
   var dragOffsetY by remember { mutableFloatStateOf(0f) }
-  val itemHeightPx = with(LocalDensity.current) { 86.dp.toPx() }
+  var recentlyFinishedExpanded by remember { mutableStateOf(false) }
+  val itemHeightPx = with(LocalDensity.current) { 108.dp.toPx() }
+  val recentlyFinished = remember(allEpisodes, playedEpisodeIds) {
+    allEpisodes.filter { it.id in playedEpisodeIds }.take(10)
+  }
 
   Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
     Text(
-      text = "Next Up Queue",
+      text = "Up Next (${episodes.size})",
       fontSize = 16.sp,
       fontWeight = FontWeight.Bold,
       color = TextPrimary,
       modifier = Modifier.padding(top = 8.dp),
     )
     Text(
-      text = "Drag handles to reorder · Plays & transcribes in this order",
+      text = "Drag handles or use Play Next / Play Last · Auto-removes when finished",
       fontSize = 11.sp,
       color = TextSecondary,
       modifier = Modifier.padding(bottom = 10.dp),
@@ -1099,10 +1423,29 @@ private fun ReorderableNextUpList(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp),
       ) {
+        if (episodes.isEmpty()) {
+          item(key = "empty-queue") {
+            Surface(
+              color = ObsidianSurface,
+              shape = RoundedCornerShape(16.dp),
+              border = BorderStroke(1.dp, ObsidianBorder),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = "Your Up Next queue is empty. Use Play Next or Play Last on any episode in Discover or Following.",
+                fontSize = 12.sp,
+                color = TextSecondary,
+                modifier = Modifier.padding(16.dp),
+              )
+            }
+          }
+        }
+
         itemsIndexed(episodes, key = { _, ep -> ep.id }) { idx, ep ->
           val isCurrent = ep.id == selectedEpisodeId
           val isDragging = draggingIndex == idx
           val isTranscribing = ep.id == transcribingEpisodeId
+          val isReady = ep.segments.isNotEmpty() || ep.transcriptStatus == "ready"
 
           Surface(
             onClick = { onSelectEpisode(ep) },
@@ -1128,7 +1471,6 @@ private fun ReorderableNextUpList(
           ) {
             Column(modifier = Modifier.padding(12.dp)) {
               Row(verticalAlignment = Alignment.CenterVertically) {
-                // Touch drag handle + position index
                 Column(
                   horizontalAlignment = Alignment.CenterHorizontally,
                   modifier = Modifier
@@ -1197,15 +1539,97 @@ private fun ReorderableNextUpList(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                   )
-                  Text(
-                    text = when {
-                      isTranscribing -> "${ep.podcastTitle} · Transcribing ($transcribeProgressPct%)"
-                      ep.segments.isNotEmpty() -> "${ep.podcastTitle} · Ready (${ep.segments.size} segments)"
-                      else -> "${ep.podcastTitle} · Queued #${idx + 1}"
-                    },
-                    fontSize = 11.sp,
-                    color = if (isTranscribing) AccentCyan else TextSecondary,
-                    maxLines = 1,
+                  Spacer(Modifier.height(3.dp))
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    TranscriptStatusPill(
+                      isReady = isReady,
+                      isTranscribing = isTranscribing,
+                      progressPct = transcribeProgressPct,
+                    )
+                    Text(
+                      text = ep.podcastTitle,
+                      fontSize = 11.sp,
+                      color = TextSecondary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
+
+              // Quick Queue Actions: Play Next, Play Last, Unpack, Remove
+              Spacer(Modifier.height(8.dp))
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                if (idx > 0) {
+                  Surface(
+                    onClick = { onPlayNext(ep) },
+                    color = ObsidianBg,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Icon(Icons.Rounded.VerticalAlignTop, null, tint = AccentCyan, modifier = Modifier.size(13.dp))
+                      Spacer(Modifier.width(3.dp))
+                      Text("Play Next", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                    }
+                  }
+                }
+                if (idx < episodes.lastIndex) {
+                  Surface(
+                    onClick = { onPlayLast(ep) },
+                    color = ObsidianBg,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Icon(Icons.Rounded.VerticalAlignBottom, null, tint = TextSecondary, modifier = Modifier.size(13.dp))
+                      Spacer(Modifier.width(3.dp))
+                      Text("Play Last", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                    }
+                  }
+                }
+                if (isReady) {
+                  Surface(
+                    onClick = { onUnpackEpisode(ep) },
+                    color = AccentAmber.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.4f)),
+                  ) {
+                    Text(
+                      text = "Unpack",
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = AccentAmber,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                  }
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(
+                  onClick = { onRemoveFromQueue(ep.id) },
+                  color = AccentRose.copy(alpha = 0.14f),
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, AccentRose.copy(alpha = 0.35f)),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Remove from queue",
+                    tint = AccentRose,
+                    modifier = Modifier
+                      .padding(horizontal = 6.dp, vertical = 4.dp)
+                      .size(14.dp),
                   )
                 }
               }
@@ -1226,36 +1650,67 @@ private fun ReorderableNextUpList(
           }
         }
 
-        // Listened To section with Listening Summary button on the right
-        val listenedList = allEpisodes.filter { ep ->
-          ep.id in playedEpisodeIds || bookmarksByEpisode[ep.id].orEmpty().isNotEmpty()
-        }
-        if (listenedList.isNotEmpty()) {
-          item(key = "listened-to-header") {
-            Spacer(Modifier.height(10.dp))
-            Text(
-              text = "Listened To",
-              fontSize = 15.sp,
-              fontWeight = FontWeight.Bold,
-              color = AccentCyan,
-            )
-          }
-          itemsIndexed(listenedList, key = { _, ep -> "listened-${ep.id}" }) { _, ep ->
-            val bms = bookmarksByEpisode[ep.id].orEmpty()
-            val qCount = bms.count { it.attribute == "Unpack" }
-            Surface(
-              color = ObsidianSurface,
-              shape = RoundedCornerShape(16.dp),
-              border = BorderStroke(1.dp, ObsidianBorder),
-              modifier = Modifier.fillMaxWidth(),
+        // Collapsible "Recently Finished" tray (collapsed by default, last 10 completed episodes)
+        item(key = "recently-finished-tray") {
+          Spacer(Modifier.height(8.dp))
+          Surface(
+            onClick = { recentlyFinishedExpanded = !recentlyFinishedExpanded },
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ObsidianBorder),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.History, null, tint = AccentCyan, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                  text = "Recently Finished (${recentlyFinished.size} / 10)",
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = TextPrimary,
+                )
+              }
+              Icon(
+                imageVector = if (recentlyFinishedExpanded) {
+                  Icons.Rounded.KeyboardArrowUp
+                } else {
+                  Icons.Rounded.KeyboardArrowDown
+                },
+                contentDescription = if (recentlyFinishedExpanded) "Collapse" else "Expand",
+                tint = TextSecondary,
+              )
+            }
+          }
+        }
+
+        if (recentlyFinishedExpanded) {
+          if (recentlyFinished.isEmpty()) {
+            item(key = "recently-finished-empty") {
+              Text(
+                text = "Completed episodes automatically move here for one-tap Undo or Unpack review.",
+                fontSize = 12.sp,
+                color = TextSecondary,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              )
+            }
+          } else {
+            itemsIndexed(recentlyFinished, key = { _, ep -> "finished-${ep.id}" }) { _, ep ->
+              val bms = bookmarksByEpisode[ep.id].orEmpty()
+              val qCount = bms.count { it.attribute == "Unpack" }
+              Surface(
+                color = ObsidianSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ObsidianBorder),
+                modifier = Modifier.fillMaxWidth(),
               ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.padding(12.dp)) {
                   Text(
                     text = ep.title,
                     fontSize = 13.sp,
@@ -1265,26 +1720,57 @@ private fun ReorderableNextUpList(
                     overflow = TextOverflow.Ellipsis,
                   )
                   Text(
-                    text = "${ep.podcastTitle} · ${bms.size} bookmarks · $qCount Q&A",
+                    text = "${ep.podcastTitle} · ${bms.size} bookmarks · $qCount Unpacks",
                     fontSize = 11.sp,
                     color = TextSecondary,
                     maxLines = 1,
                   )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                  onClick = { onOpenListeningSummary(ep) },
-                  color = AccentAmber.copy(alpha = 0.16f),
-                  shape = RoundedCornerShape(12.dp),
-                  border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.45f)),
-                ) {
-                  Text(
-                    text = "Summary",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AccentAmber,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                  )
+                  Spacer(Modifier.height(8.dp))
+                  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                      onClick = { onUndoCompleted(ep) },
+                      color = ObsidianCard,
+                      shape = RoundedCornerShape(10.dp),
+                      border = BorderStroke(1.dp, ObsidianBorder),
+                    ) {
+                      Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                      ) {
+                        Icon(Icons.Rounded.Undo, null, tint = TextPrimary, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Undo", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+                      }
+                    }
+                    Surface(
+                      onClick = { onUnpackEpisode(ep) },
+                      color = AccentAmber.copy(alpha = 0.16f),
+                      shape = RoundedCornerShape(10.dp),
+                      border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.45f)),
+                    ) {
+                      Text(
+                        text = "Unpack",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AccentAmber,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                      )
+                    }
+                    Surface(
+                      onClick = { onOpenListeningSummary(ep) },
+                      color = AccentIndigo.copy(alpha = 0.2f),
+                      shape = RoundedCornerShape(10.dp),
+                      border = BorderStroke(1.dp, AccentIndigo.copy(alpha = 0.45f)),
+                    ) {
+                      Text(
+                        text = "Summary",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AccentCyan,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                      )
+                    }
+                  }
                 }
               }
             }
@@ -1409,8 +1895,12 @@ private fun LibraryListContent(
   title: String,
   episodes: List<EpisodeRecord>,
   selectedEpisodeId: String?,
+  transcribingEpisodeId: String? = null,
   isLoading: Boolean,
   onSelectEpisode: (EpisodeRecord) -> Unit,
+  onPlayNext: (EpisodeRecord) -> Unit = {},
+  onPlayLast: (EpisodeRecord) -> Unit = {},
+  onOpenShowNotes: (EpisodeRecord) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -1432,6 +1922,8 @@ private fun LibraryListContent(
       ) {
         itemsIndexed(episodes) { _, ep ->
           val isCurrent = ep.id == selectedEpisodeId
+          val isReady = ep.segments.isNotEmpty() || ep.transcriptStatus == "ready"
+          val isTranscribing = ep.id == transcribingEpisodeId
           Surface(
             onClick = { onSelectEpisode(ep) },
             color = if (isCurrent) ObsidianCard else ObsidianSurface,
@@ -1439,35 +1931,87 @@ private fun LibraryListContent(
             border = BorderStroke(1.dp, if (isCurrent) AccentIndigo else ObsidianBorder),
             modifier = Modifier.fillMaxWidth(),
           ) {
-            Row(
-              modifier = Modifier.padding(12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              AsyncImage(
-                model = ep.artworkUrl,
-                contentDescription = ep.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                  .size(52.dp)
-                  .clip(RoundedCornerShape(12.dp))
-                  .background(ObsidianBg),
-              )
-              Spacer(Modifier.width(12.dp))
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = ep.title,
-                  fontSize = 14.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  color = TextPrimary,
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
+            Column(modifier = Modifier.padding(12.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(
+                  model = ep.artworkUrl,
+                  contentDescription = ep.title,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianBg),
                 )
-                Text(
-                  text = "${ep.podcastTitle} · ${ep.segments.size} segments",
-                  fontSize = 11.sp,
-                  color = TextSecondary,
-                  maxLines = 1,
-                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = ep.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Spacer(Modifier.height(3.dp))
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    TranscriptStatusPill(isReady = isReady, isTranscribing = isTranscribing)
+                    Text(
+                      text = ep.podcastTitle,
+                      fontSize = 11.sp,
+                      color = TextSecondary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
+              Spacer(Modifier.height(8.dp))
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                  onClick = { onPlayNext(ep) },
+                  color = ObsidianBg,
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                  Text(
+                    text = "Play Next",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AccentCyan,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  )
+                }
+                Surface(
+                  onClick = { onPlayLast(ep) },
+                  color = ObsidianBg,
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                  Text(
+                    text = "Play Last",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  )
+                }
+                Surface(
+                  onClick = { onOpenShowNotes(ep) },
+                  color = ObsidianBg,
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                  Text(
+                    text = "Show Notes",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  )
+                }
               }
             }
           }

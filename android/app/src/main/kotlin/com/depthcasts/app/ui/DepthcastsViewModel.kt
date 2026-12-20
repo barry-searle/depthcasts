@@ -63,6 +63,8 @@ data class DepthcastsUiState(
   val positionMs: Long = 0L,
   val durationMs: Long = 0L,
   val playbackSpeed: Float = 1.0f,
+  val sleepTimerLabel: String? = null,
+  val sleepTimerEndOfEpisode: Boolean = false,
   val isUnpackOpen: Boolean = false,
   val unpackTimestampMs: Long = 0L,
   val unpackMessages: List<UnpackMessage> = emptyList(),
@@ -98,6 +100,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   private var mediaController: MediaController? = null
   private var ttsPlayer: MediaPlayer? = null
   private var ttsJob: Job? = null
+  private var sleepTimerJob: Job? = null
   private var ttsGeneration: Long = 0L
   private var cloudProgressByEpisode: MutableMap<String, EpisodePlaybackProgress> = mutableMapOf()
   private var lastCloudSyncAtMs: Long = 0L
@@ -384,6 +387,87 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     _uiState.update { it.copy(playbackSpeed = next) }
   }
 
+  fun setSleepTimer(minutes: Int?, endOfEpisode: Boolean = false) {
+    sleepTimerJob?.cancel()
+    sleepTimerJob = null
+    if (endOfEpisode) {
+      _uiState.update { it.copy(sleepTimerLabel = "End", sleepTimerEndOfEpisode = true) }
+      return
+    }
+    if (minutes == null || minutes <= 0) {
+      _uiState.update { it.copy(sleepTimerLabel = null, sleepTimerEndOfEpisode = false) }
+      return
+    }
+    _uiState.update { it.copy(sleepTimerLabel = "${minutes}m", sleepTimerEndOfEpisode = false) }
+    sleepTimerJob = viewModelScope.launch {
+      var remainingSec = minutes * 60
+      while (remainingSec > 0) {
+        delay(1000L)
+        remainingSec -= 1
+        val displayMin = ((remainingSec + 59) / 60).coerceAtLeast(1)
+        _uiState.update { it.copy(sleepTimerLabel = if (remainingSec > 0) "${displayMin}m" else null) }
+      }
+      mediaController?.pause()
+      _uiState.update { it.copy(isPlaying = false, sleepTimerLabel = null, sleepTimerEndOfEpisode = false) }
+    }
+  }
+
+  fun playNext(episode: EpisodeRecord) {
+    _uiState.update { state ->
+      val filtered = state.nextUpQueue.filterNot { it.id == episode.id }
+      state.copy(nextUpQueue = listOf(episode) + filtered)
+    }
+    syncPlaybackToCloud(force = true, includeNextUpOrder = true)
+    processNextPendingTranscription()
+  }
+
+  fun playLast(episode: EpisodeRecord) {
+    _uiState.update { state ->
+      val filtered = state.nextUpQueue.filterNot { it.id == episode.id }
+      state.copy(nextUpQueue = filtered + episode)
+    }
+    syncPlaybackToCloud(force = true, includeNextUpOrder = true)
+    processNextPendingTranscription()
+  }
+
+  fun removeFromQueue(episodeId: String) {
+    _uiState.update { state ->
+      state.copy(nextUpQueue = state.nextUpQueue.filterNot { it.id == episodeId })
+    }
+    syncPlaybackToCloud(force = true, includeNextUpOrder = true)
+  }
+
+  fun undoCompleted(episode: EpisodeRecord) {
+    _uiState.update { state ->
+      val filtered = state.nextUpQueue.filterNot { it.id == episode.id }
+      state.copy(
+        playedEpisodeIds = state.playedEpisodeIds - episode.id,
+        nextUpQueue = listOf(episode) + filtered,
+      )
+    }
+    viewModelScope.launch {
+      runCatching {
+        api.savePlaybackState(
+          PlaybackUpdateRequest(
+            episodeId = episode.id,
+            completed = false,
+            positionMs = 0L,
+            nextUpOrder = _uiState.value.nextUpQueue.map { it.id },
+          ),
+        )
+      }
+    }
+  }
+
+  fun openUnpackForEpisode(episode: EpisodeRecord) {
+    if (_uiState.value.selectedEpisode?.id != episode.id) {
+      selectEpisode(episode, autoPlay = false)
+    } else {
+      setTab(AppTab.Player)
+    }
+    openUnpack(atTimestampMs = null, autoStartMic = true)
+  }
+
   fun setTab(tab: AppTab) {
     _uiState.update { it.copy(activeTab = tab) }
   }
@@ -479,10 +563,54 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   private fun playNextInQueue() {
     val state = _uiState.value
-    val queue = state.nextUpQueue
-    if (queue.isEmpty()) return
-    val currentIdx = queue.indexOfFirst { it.id == state.selectedEpisode?.id }
-    val nextEp = if (currentIdx >= 0) queue.getOrNull(currentIdx + 1) else queue.firstOrNull()
+    val finishedEp = state.selectedEpisode
+    val currentIdx = if (finishedEp != null) {
+      state.nextUpQueue.indexOfFirst { it.id == finishedEp.id }
+    } else {
+      -1
+    }
+    val remaining = if (finishedEp != null) {
+      state.nextUpQueue.filterNot { it.id == finishedEp.id }
+    } else {
+      state.nextUpQueue
+    }
+    val nextEp = if (currentIdx >= 0) {
+      remaining.getOrNull(currentIdx) ?: remaining.firstOrNull()
+    } else {
+      remaining.firstOrNull()
+    }
+
+    if (finishedEp != null) {
+      val finalDur = state.durationMs.takeIf { it > 0 }
+        ?: ((finishedEp.durationSec ?: 0.0) * 1000.0).toLong()
+      _uiState.update {
+        it.copy(
+          isPlaying = false,
+          playedEpisodeIds = it.playedEpisodeIds + finishedEp.id,
+          nextUpQueue = remaining,
+        )
+      }
+      viewModelScope.launch {
+        runCatching {
+          api.savePlaybackState(
+            PlaybackUpdateRequest(
+              episodeId = finishedEp.id,
+              positionMs = finalDur,
+              durationMs = finalDur,
+              completed = true,
+              lastEpisodeId = nextEp?.id ?: finishedEp.id,
+              nextUpOrder = remaining.map { it.id },
+            ),
+          )
+        }
+      }
+    }
+
+    if (state.sleepTimerEndOfEpisode) {
+      _uiState.update { it.copy(sleepTimerLabel = null, sleepTimerEndOfEpisode = false) }
+      return
+    }
+
     if (nextEp != null) {
       selectEpisode(nextEp, autoPlay = true)
     }
@@ -785,6 +913,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   override fun onCleared() {
+    sleepTimerJob?.cancel()
     handsFreeInvoker.stop()
     stopTts()
     controllerFuture?.let { MediaController.releaseFuture(it) }
