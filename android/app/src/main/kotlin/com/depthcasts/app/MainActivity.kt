@@ -109,6 +109,9 @@ class MainActivity : ComponentActivity() {
           onOpenListeningSummary = { viewModel.openListeningSummary(it) },
           onCloseListeningSummary = { viewModel.closeListeningSummary() },
           onGenerateListeningSummary = { force -> viewModel.generateListeningSummary(force) },
+          onOpenShowNotes = { viewModel.openShowNotes(it) },
+          onCloseShowNotes = { viewModel.closeShowNotes() },
+          onRefreshShowNotes = { viewModel.loadCompleteShowNotes(it, force = true) },
         )
       }
     }

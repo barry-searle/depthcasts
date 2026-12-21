@@ -1,5 +1,9 @@
 package com.depthcasts.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +33,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.DragHandle
@@ -51,6 +56,7 @@ import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -87,13 +93,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.depthcasts.app.R
@@ -151,6 +165,9 @@ fun DepthcastsRootScreen(
   onOpenListeningSummary: (EpisodeRecord) -> Unit = {},
   onCloseListeningSummary: () -> Unit = {},
   onGenerateListeningSummary: (Boolean) -> Unit = {},
+  onOpenShowNotes: (EpisodeRecord) -> Unit = {},
+  onCloseShowNotes: () -> Unit = {},
+  onRefreshShowNotes: (EpisodeRecord) -> Unit = {},
 ) {
   if (state.currentUser == null) {
     SignInScreen(
@@ -165,8 +182,6 @@ fun DepthcastsRootScreen(
     StartupLoadingScreen()
     return
   }
-
-  var showNotesPopupEpisode by remember { mutableStateOf<EpisodeRecord?>(null) }
 
   Scaffold(
     containerColor = ObsidianBg,
@@ -343,7 +358,7 @@ fun DepthcastsRootScreen(
           onSeekToMs = onSeekToMs,
           onCycleSpeed = onCycleSpeed,
           onSelectSleepTimer = onSelectSleepTimer,
-          onOpenShowNotes = { ep -> showNotesPopupEpisode = ep },
+          onOpenShowNotes = onOpenShowNotes,
           onMarkAsPlayed = onMarkAsPlayed,
           onOpenUnpack = onOpenUnpack,
           onAddBookmark = onAddBookmark,
@@ -379,7 +394,7 @@ fun DepthcastsRootScreen(
           onSelectEpisode = onSelectEpisode,
           onPlayNext = onPlayNext,
           onPlayLast = onPlayLast,
-          onOpenShowNotes = { ep -> showNotesPopupEpisode = ep },
+          onOpenShowNotes = onOpenShowNotes,
           modifier = Modifier.weight(1f),
         )
 
@@ -395,59 +410,18 @@ fun DepthcastsRootScreen(
     }
   }
 
-  if (showNotesPopupEpisode != null) {
-    val notesEp = showNotesPopupEpisode!!
-    AlertDialog(
-      onDismissRequest = { showNotesPopupEpisode = null },
-      containerColor = ObsidianSurface,
-      titleContentColor = TextPrimary,
-      textContentColor = TextSecondary,
-      title = {
-        Column {
-          Text(
-            text = "COMPLETE SHOW NOTES",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = AccentCyan,
-          )
-          Spacer(Modifier.height(2.dp))
-          Text(
-            text = notesEp.title,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            color = TextPrimary,
-            maxLines = 2,
-          )
-          Text(
-            text = notesEp.podcastTitle,
-            fontSize = 12.sp,
-            color = TextSecondary,
-          )
-        }
+  if (state.showNotesEpisode != null) {
+    CompleteShowNotesDialog(
+      episode = state.showNotesEpisode,
+      isLoading = state.isLoadingShowNotes,
+      error = state.showNotesError,
+      canSeek = state.selectedEpisode?.id == state.showNotesEpisode.id,
+      onRefreshFromRss = { onRefreshShowNotes(state.showNotesEpisode) },
+      onSeekToMs = { ms ->
+        onSeekToMs(ms)
+        onCloseShowNotes()
       },
-      text = {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
-        ) {
-          Text(
-            text = notesEp.description?.takeIf { it.isNotBlank() }
-              ?: "No show notes were provided in this episode's RSS feed.",
-            fontSize = 13.sp,
-            lineHeight = 20.sp,
-            color = TextPrimary,
-          )
-        }
-      },
-      confirmButton = {
-        Button(
-          onClick = { showNotesPopupEpisode = null },
-          colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo),
-        ) {
-          Text("Close", color = Color.White, fontWeight = FontWeight.SemiBold)
-        }
-      },
+      onDismiss = onCloseShowNotes,
     )
   }
 
@@ -971,6 +945,31 @@ private fun PlayerTabContent(
             Text(
               text = if (state.transcriptAutoScroll) "Auto-scroll On" else "Auto-scroll Off",
               color = if (state.transcriptAutoScroll) TextPrimary else TextSecondary,
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+        Surface(
+          onClick = { onOpenShowNotes(episode) },
+          color = ObsidianCard,
+          shape = RoundedCornerShape(12.dp),
+          border = BorderStroke(1.dp, ObsidianBorder),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Description,
+              contentDescription = "Complete Show Notes",
+              tint = TextSecondary,
+              modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+              text = "Notes",
+              color = TextPrimary,
               fontSize = 11.sp,
               fontWeight = FontWeight.SemiBold,
             )
@@ -2320,6 +2319,317 @@ private fun SettingsTabContent(
             modifier = Modifier.fillMaxWidth(),
           ) {
             Text("Sign Out", color = AccentRose, fontSize = 13.sp)
+          }
+        }
+      }
+    }
+  }
+}
+
+private fun parseShowNotesTimestampMs(token: String): Long? {
+  val parts = token.split(":").mapNotNull { it.toLongOrNull() }
+  return when (parts.size) {
+    2 -> {
+      val (mins, secs) = parts
+      if (secs >= 60L) null else (mins * 60L + secs) * 1000L
+    }
+    3 -> {
+      val (hours, mins, secs) = parts
+      if (mins >= 60L || secs >= 60L) null else (hours * 3600L + mins * 60L + secs) * 1000L
+    }
+    else -> null
+  }
+}
+
+@Composable
+private fun CompleteShowNotesDialog(
+  episode: EpisodeRecord,
+  isLoading: Boolean,
+  error: String?,
+  canSeek: Boolean,
+  onRefreshFromRss: () -> Unit,
+  onSeekToMs: (Long) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  val rawNotes = episode.description?.trim().orEmpty()
+  val urlRegex = remember { Regex("""https?://[^\s<>()]+""") }
+  val timestampRegex = remember { Regex("""\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b""") }
+
+  val annotatedNotes = remember(rawNotes, canSeek) {
+    buildAnnotatedString {
+      var cursor = 0
+      val urlMatches = urlRegex.findAll(rawNotes).toList()
+
+      fun appendSegmentWithTimestamps(segment: String) {
+        if (!canSeek) {
+          append(segment)
+          return
+        }
+        var tsCursor = 0
+        for (tsMatch in timestampRegex.findAll(segment)) {
+          if (tsMatch.range.first > tsCursor) {
+            append(segment.substring(tsCursor, tsMatch.range.first))
+          }
+          val token = tsMatch.value
+          val seekMs = parseShowNotesTimestampMs(token)
+          if (seekMs != null) {
+            val start = length
+            append(token)
+            val end = length
+            addLink(
+              clickable = LinkAnnotation.Clickable(
+                tag = "ts_$seekMs",
+                styles = TextLinkStyles(
+                  style = SpanStyle(
+                    color = AccentCyan,
+                    fontWeight = FontWeight.Bold,
+                  ),
+                ),
+                linkInteractionListener = { onSeekToMs(seekMs) },
+              ),
+              start = start,
+              end = end,
+            )
+          } else {
+            append(token)
+          }
+          tsCursor = tsMatch.range.last + 1
+        }
+        if (tsCursor < segment.length) {
+          append(segment.substring(tsCursor))
+        }
+      }
+
+      for (match in urlMatches) {
+        if (match.range.first > cursor) {
+          appendSegmentWithTimestamps(rawNotes.substring(cursor, match.range.first))
+        }
+        val rawUrl = match.value
+        val trimmedUrl = rawUrl.trimEnd('.', ',', ';', ':', '!', '?', ')', ']')
+        val trailing = rawUrl.removePrefix(trimmedUrl)
+        val start = length
+        append(trimmedUrl)
+        val end = length
+        addLink(
+          url = LinkAnnotation.Url(
+            url = trimmedUrl,
+            styles = TextLinkStyles(
+              style = SpanStyle(
+                color = AccentCyan,
+                textDecoration = TextDecoration.Underline,
+              ),
+            ),
+          ),
+          start = start,
+          end = end,
+        )
+        if (trailing.isNotEmpty()) append(trailing)
+        cursor = match.range.last + 1
+      }
+      if (cursor < rawNotes.length) {
+        appendSegmentWithTimestamps(rawNotes.substring(cursor))
+      }
+    }
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      color = ObsidianSurface,
+      shape = RoundedCornerShape(24.dp),
+      border = BorderStroke(1.dp, ObsidianBorder),
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(12.dp),
+    ) {
+      Column(modifier = Modifier.fillMaxSize()) {
+        // Header with artwork, full episode title, metadata, and close button
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(ObsidianCard)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+          verticalAlignment = Alignment.Top,
+        ) {
+          if (!episode.artworkUrl.isNullOrBlank()) {
+            AsyncImage(
+              model = episode.artworkUrl,
+              contentDescription = episode.podcastTitle,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(ObsidianBg),
+            )
+            Spacer(Modifier.width(12.dp))
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "COMPLETE SHOW NOTES",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              color = AccentCyan,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+              text = episode.title,
+              fontSize = 16.sp,
+              fontWeight = FontWeight.Bold,
+              color = TextPrimary,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+              text = buildString {
+                append(episode.podcastTitle)
+                episode.durationSec?.takeIf { it > 0 }?.let { sec ->
+                  append(" · ")
+                  append(formatTimeMs((sec * 1000.0).toLong()))
+                }
+              },
+              fontSize = 12.sp,
+              color = TextSecondary,
+            )
+          }
+          IconButton(onClick = onDismiss) {
+            Icon(
+              imageVector = Icons.Rounded.Close,
+              contentDescription = "Close show notes",
+              tint = TextSecondary,
+            )
+          }
+        }
+
+        // Scrollable full untruncated show notes body
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        ) {
+          if (isLoading) {
+            Surface(
+              color = AccentIndigo.copy(alpha = 0.16f),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, AccentIndigo.copy(alpha = 0.4f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(16.dp),
+                  strokeWidth = 2.dp,
+                  color = AccentCyan,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                  text = "Loading complete show notes from RSS feed…",
+                  fontSize = 12.sp,
+                  color = TextPrimary,
+                )
+              }
+            }
+          }
+
+          if (!error.isNullOrBlank()) {
+            Surface(
+              color = AccentRose.copy(alpha = 0.14f),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, AccentRose.copy(alpha = 0.4f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp),
+            ) {
+              Text(
+                text = error,
+                fontSize = 12.sp,
+                color = AccentRose,
+                modifier = Modifier.padding(12.dp),
+              )
+            }
+          }
+
+          if (rawNotes.isNotEmpty()) {
+            SelectionContainer {
+              Text(
+                text = annotatedNotes,
+                fontSize = 14.sp,
+                lineHeight = 22.sp,
+                color = TextPrimary,
+              )
+            }
+          } else if (!isLoading) {
+            Text(
+              text = "No show notes were provided in this episode's RSS feed.",
+              fontSize = 14.sp,
+              color = TextSecondary,
+            )
+          }
+        }
+
+        // Bottom toolbar: Refresh full notes from RSS, Copy, Close
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(ObsidianCard)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+              onClick = onRefreshFromRss,
+              enabled = !isLoading,
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.45f)),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                tint = AccentCyan,
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text("Full Notes", color = AccentCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            OutlinedButton(
+              onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("Show Notes", rawNotes))
+                Toast.makeText(context, "Show notes copied", Toast.LENGTH_SHORT).show()
+              },
+              enabled = rawNotes.isNotEmpty(),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, ObsidianBorder),
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.ContentCopy,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(15.dp),
+              )
+              Spacer(Modifier.width(5.dp))
+              Text("Copy", color = TextPrimary, fontSize = 12.sp)
+            }
+          }
+
+          Button(
+            onClick = onDismiss,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = AccentIndigo),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+          ) {
+            Text("Close", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
           }
         }
       }

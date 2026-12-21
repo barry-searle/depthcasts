@@ -54,6 +54,9 @@ data class DepthcastsUiState(
   val summaryData: ListeningSummaryResponse? = null,
   val isLoadingSummary: Boolean = false,
   val isGeneratingSummary: Boolean = false,
+  val showNotesEpisode: EpisodeRecord? = null,
+  val isLoadingShowNotes: Boolean = false,
+  val showNotesError: String? = null,
   val transcribingEpisodeId: String? = null,
   val transcribeProgressPct: Int = 0,
   val selectedEpisode: EpisodeRecord? = null,
@@ -111,6 +114,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   private var ttsGeneration: Long = 0L
   private var cloudProgressByEpisode: MutableMap<String, EpisodePlaybackProgress> = mutableMapOf()
   private var lastCloudSyncAtMs: Long = 0L
+  private val fetchedFullShowNotesIds: MutableSet<String> = mutableSetOf()
 
   private val handsFreeInvoker = HandsFreeInvoker(
     context = application,
@@ -944,6 +948,80 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     }
     ttsPlayer = null
     _uiState.update { it.copy(isSpeakingTts = false) }
+  }
+
+  fun openShowNotes(episode: EpisodeRecord) {
+    val latest = _uiState.value.episodes.find { it.id == episode.id }
+      ?: _uiState.value.selectedEpisode?.takeIf { it.id == episode.id }
+      ?: episode
+    _uiState.update {
+      it.copy(
+        showNotesEpisode = latest,
+        showNotesError = null,
+      )
+    }
+    loadCompleteShowNotes(latest, force = false)
+  }
+
+  fun closeShowNotes() {
+    _uiState.update {
+      it.copy(
+        showNotesEpisode = null,
+        isLoadingShowNotes = false,
+        showNotesError = null,
+      )
+    }
+  }
+
+  fun loadCompleteShowNotes(episode: EpisodeRecord, force: Boolean = false) {
+    if (!force && episode.id in fetchedFullShowNotesIds) return
+    fetchedFullShowNotesIds.add(episode.id)
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingShowNotes = true, showNotesError = null) }
+      runCatching { api.fetchCompleteShowNotes(episode) }
+        .onSuccess { res ->
+          val fullDesc = res?.description?.trim().orEmpty()
+          if (res?.found == true && fullDesc.isNotEmpty()) {
+            _uiState.update { state ->
+              val currentDesc = state.showNotesEpisode
+                ?.takeIf { it.id == episode.id }
+                ?.description
+                ?.trim()
+                .orEmpty()
+              val bestDesc = if (fullDesc.length >= currentDesc.length) fullDesc else currentDesc
+              fun upgrade(ep: EpisodeRecord): EpisodeRecord =
+                if (ep.id == episode.id) {
+                  ep.copy(
+                    description = bestDesc,
+                    pubDate = ep.pubDate ?: res.pubDate,
+                    durationSec = ep.durationSec ?: res.durationSec,
+                  )
+                } else {
+                  ep
+                }
+              state.copy(
+                episodes = state.episodes.map(::upgrade),
+                nextUpQueue = state.nextUpQueue.map(::upgrade),
+                selectedEpisode = state.selectedEpisode?.let(::upgrade),
+                showNotesEpisode = state.showNotesEpisode?.let(::upgrade),
+                isLoadingShowNotes = false,
+                showNotesError = null,
+              )
+            }
+          } else {
+            _uiState.update { it.copy(isLoadingShowNotes = false) }
+          }
+        }
+        .onFailure { err ->
+          fetchedFullShowNotesIds.remove(episode.id)
+          _uiState.update {
+            it.copy(
+              isLoadingShowNotes = false,
+              showNotesError = err.message ?: "Could not load full show notes from RSS.",
+            )
+          }
+        }
+    }
   }
 
   fun activeSegmentFor(episode: EpisodeRecord?, timeMs: Long): TranscriptSegment? {

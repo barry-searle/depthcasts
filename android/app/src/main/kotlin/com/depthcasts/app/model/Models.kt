@@ -174,6 +174,24 @@ data class GenerateSummaryResponse(
   val summary: ListeningSummaryResult? = null,
 )
 
+@Serializable
+data class ShowNotesRequest(
+  val episodeId: String? = null,
+  val podcastTitle: String,
+  val title: String,
+  val guid: String? = null,
+  val audioUrl: String? = null,
+)
+
+@Serializable
+data class ShowNotesResponse(
+  val found: Boolean = false,
+  val feedUrl: String? = null,
+  val description: String? = null,
+  val pubDate: String? = null,
+  val durationSec: Double? = null,
+)
+
 enum class PlayerLayoutMode(val label: String) {
   Artwork("Artwork"),
   Transcript("Transcript"),

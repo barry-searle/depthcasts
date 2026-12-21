@@ -14,6 +14,8 @@ import com.depthcasts.app.model.MobileAuthRequest
 import com.depthcasts.app.model.MobileAuthResponse
 import com.depthcasts.app.model.PlaybackStateResponse
 import com.depthcasts.app.model.PlaybackUpdateRequest
+import com.depthcasts.app.model.ShowNotesRequest
+import com.depthcasts.app.model.ShowNotesResponse
 import com.depthcasts.app.model.TtsRequest
 import com.depthcasts.app.model.UnpackMessage
 import com.depthcasts.app.model.UnpackRequest
@@ -244,6 +246,28 @@ class DepthcastsApiClient(
       json.decodeFromString(GenerateSummaryResponse.serializer(), text).summary
     }
   }
+
+  suspend fun fetchCompleteShowNotes(episode: EpisodeRecord): ShowNotesResponse? =
+    withContext(Dispatchers.IO) {
+      val payload = ShowNotesRequest(
+        episodeId = episode.id,
+        podcastTitle = episode.podcastTitle,
+        title = episode.title,
+        guid = episode.guid.takeIf { it.isNotBlank() },
+        audioUrl = episode.audioUrl.takeIf { it.isNotBlank() },
+      )
+      val bodyStr = json.encodeToString(ShowNotesRequest.serializer(), payload)
+      val req = Request.Builder()
+        .url("$baseUrl/api/episodes/show-notes")
+        .withAuth()
+        .post(bodyStr.toRequestBody(jsonMediaType))
+        .build()
+      client.newCall(req).execute().use { res ->
+        val text = res.body?.string().orEmpty()
+        if (!res.isSuccessful) return@withContext null
+        json.decodeFromString(ShowNotesResponse.serializer(), text)
+      }
+    }
 
   /**
    * Triggers background transcription for the highest-priority untranscribed
