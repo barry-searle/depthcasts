@@ -2146,18 +2146,14 @@ private fun SettingsTabContent(
           }
 
           Spacer(Modifier.height(10.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Surface(
               color = ObsidianCard,
               shape = RoundedCornerShape(10.dp),
               border = BorderStroke(1.dp, ObsidianBorder),
             ) {
               Text(
-                text = "Wake phrase: \"Depthcast unpack\"",
+                text = "Wake phrases: \"Depthcast unpack\" or \"Hey Depthcast\"",
                 fontSize = 11.sp,
                 color = AccentCyan,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -2172,7 +2168,7 @@ private fun SettingsTabContent(
           }
           Spacer(Modifier.height(6.dp))
           Text(
-            text = "Only listens on-device while audio is playing (off by default to save battery).",
+            text = "Listens while enabled (pauses automatically during Unpack & voice replies; off by default).",
             fontSize = 10.sp,
             color = TextMuted,
           )

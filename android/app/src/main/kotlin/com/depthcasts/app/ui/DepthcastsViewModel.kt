@@ -97,7 +97,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       transcriptAutoScroll = prefs.getBoolean("transcript_auto_scroll", false),
       handsFreeInvokerEnabled = prefs.getBoolean("hands_free_invoker_enabled", false),
       handsFreeStatus = if (prefs.getBoolean("hands_free_invoker_enabled", false)) {
-        "Standby (starts when playing)"
+        "Starting listener…"
       } else {
         "Off"
       },
@@ -138,6 +138,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     observeHardwareButtonTriggers()
     if (restoredSession != null) {
       refreshEpisodes()
+      syncHandsFreeListener()
     }
   }
 
@@ -229,6 +230,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
             )
           }
           refreshEpisodes()
+          syncHandsFreeListener()
         }
         .onFailure { err ->
           _uiState.update {
@@ -246,6 +248,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun signOut() {
+    handsFreeInvoker.stop()
     SessionPersistence.clear(prefs)
     api.sessionToken = null
     mediaController?.pause()
@@ -255,7 +258,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
         transcriptAutoScroll = prefs.getBoolean("transcript_auto_scroll", false),
         handsFreeInvokerEnabled = prefs.getBoolean("hands_free_invoker_enabled", false),
         handsFreeStatus = if (prefs.getBoolean("hands_free_invoker_enabled", false)) {
-          "Standby (starts when playing)"
+          "Standby"
         } else {
           "Off"
         },
@@ -770,7 +773,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     _uiState.update {
       it.copy(
         handsFreeInvokerEnabled = enabled,
-        handsFreeStatus = if (enabled) "Standby (starts when playing)" else "Off",
+        handsFreeStatus = if (enabled) "Starting listener…" else "Off",
       )
     }
     syncHandsFreeListener()
@@ -787,20 +790,36 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   private fun syncHandsFreeListener() {
     val s = _uiState.value
-    if (s.handsFreeInvokerEnabled && s.isPlaying && !s.isUnpackOpen && s.currentUser != null) {
+    // Keep listening whenever the user has enabled Hands-Free Invoker and Unpack/TTS isn't active,
+    // so brief ExoPlayer audio-focus ducks or paused episodes don't self-cancel wake-phrase detection.
+    if (s.handsFreeInvokerEnabled && s.currentUser != null && !s.isUnpackOpen && !s.isSpeakingTts) {
       handsFreeInvoker.start()
     } else {
       handsFreeInvoker.stop()
       if (s.handsFreeInvokerEnabled) {
-        _uiState.update { it.copy(handsFreeStatus = "Standby (starts when playing)") }
+        _uiState.update {
+          it.copy(
+            handsFreeStatus = if (s.isUnpackOpen) "Paused during Unpack" else "Standby",
+          )
+        }
       }
     }
   }
 
   private fun onHandsFreeKeywordTriggered(trailingQuestion: String?) {
-    openUnpack(atTimestampMs = null, autoStartMic = trailingQuestion.isNullOrBlank())
-    if (!trailingQuestion.isNullOrBlank()) {
-      sendUnpackPrompt(trailingQuestion)
+    val hasQuestion = !trailingQuestion.isNullOrBlank()
+    openUnpack(atTimestampMs = null, autoStartMic = false)
+    if (hasQuestion) {
+      sendUnpackPrompt(trailingQuestion!!)
+    } else {
+      // Wait briefly for HandsFreeInvoker to finish releasing the mic & playing the 160ms ack chime
+      // before opening RecognizerIntent for the user's question.
+      viewModelScope.launch {
+        delay(320L)
+        if (_uiState.value.isUnpackOpen) {
+          _uiState.update { it.copy(pendingAutoVoiceCapture = true) }
+        }
+      }
     }
   }
 
