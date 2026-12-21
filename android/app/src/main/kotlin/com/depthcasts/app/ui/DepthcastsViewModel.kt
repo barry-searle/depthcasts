@@ -13,6 +13,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.depthcasts.app.BuildConfig
+import com.depthcasts.app.auth.SessionPersistence
 import com.depthcasts.app.model.AppTab
 import com.depthcasts.app.model.CreateBookmarkRequest
 import com.depthcasts.app.model.EpisodeBookmark
@@ -25,6 +26,7 @@ import com.depthcasts.app.model.PlayerLayoutMode
 import com.depthcasts.app.model.TranscriptSegment
 import com.depthcasts.app.model.UnpackMessage
 import com.depthcasts.app.network.DepthcastsApiClient
+import com.depthcasts.app.network.UnauthorizedException
 import com.depthcasts.app.playback.PlaybackService
 import com.depthcasts.app.voice.HandsFreeInvoker
 import com.google.common.util.concurrent.ListenableFuture
@@ -81,9 +83,14 @@ data class DepthcastsUiState(
 class DepthcastsViewModel(application: Application) : AndroidViewModel(application) {
   private val prefs = application.getSharedPreferences("depthcasts_prefs", Context.MODE_PRIVATE)
   private val api = DepthcastsApiClient()
+  private val restoredSession = SessionPersistence.load(prefs)?.also {
+    api.sessionToken = it.token
+  }
 
   private val _uiState = MutableStateFlow(
     DepthcastsUiState(
+      currentUser = restoredSession?.user,
+      isLoadingEpisodes = restoredSession != null,
       transcriptAutoScroll = prefs.getBoolean("transcript_auto_scroll", false),
       handsFreeInvokerEnabled = prefs.getBoolean("hands_free_invoker_enabled", false),
       handsFreeStatus = if (prefs.getBoolean("hands_free_invoker_enabled", false)) {
@@ -125,6 +132,9 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     connectMediaController()
     startPositionTicker()
     observeHardwareButtonTriggers()
+    if (restoredSession != null) {
+      refreshEpisodes()
+    }
   }
 
   private fun observeHardwareButtonTriggers() {
@@ -166,6 +176,12 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               }
             }
           })
+          // If a persisted session already fetched episodes before MediaController connected,
+          // prepare the selected episode now so Play works immediately.
+          val selected = _uiState.value.selectedEpisode
+          if (controller.mediaItemCount == 0 && selected != null) {
+            loadEpisodeAudio(selected, autoPlay = false, startPositionMs = _uiState.value.positionMs)
+          }
         }
       },
       MoreExecutors.directExecutor(),
@@ -200,6 +216,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       _uiState.update { it.copy(isAuthenticating = true, authError = null) }
       runCatching { api.exchangeGoogleIdToken(idToken) }
         .onSuccess { auth ->
+          SessionPersistence.save(prefs, auth.token, auth.user)
           _uiState.update {
             it.copy(
               currentUser = auth.user,
@@ -225,11 +242,21 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   }
 
   fun signOut() {
+    SessionPersistence.clear(prefs)
     api.sessionToken = null
     mediaController?.pause()
     stopTts()
     _uiState.update {
-      DepthcastsUiState()
+      DepthcastsUiState(
+        transcriptAutoScroll = prefs.getBoolean("transcript_auto_scroll", false),
+        handsFreeInvokerEnabled = prefs.getBoolean("hands_free_invoker_enabled", false),
+        handsFreeStatus = if (prefs.getBoolean("hands_free_invoker_enabled", false)) {
+          "Standby (starts when playing)"
+        } else {
+          "Off"
+        },
+        pixelBudsTriggerEnabled = prefs.getBoolean(PlaybackService.KEY_PIXEL_BUDS_TRIGGER, true),
+      )
     }
   }
 
@@ -288,11 +315,23 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
           processNextPendingTranscription()
         }
         .onFailure { err ->
-          _uiState.update {
-            it.copy(
-              isLoadingEpisodes = false,
-              statusMessage = err.message ?: "Could not load episodes.",
-            )
+          if (err is UnauthorizedException) {
+            SessionPersistence.clear(prefs)
+            api.sessionToken = null
+            _uiState.update {
+              it.copy(
+                currentUser = null,
+                isLoadingEpisodes = false,
+                authError = err.message ?: "Your session expired. Please sign in again.",
+              )
+            }
+          } else {
+            _uiState.update {
+              it.copy(
+                isLoadingEpisodes = false,
+                statusMessage = err.message ?: "Could not load episodes.",
+              )
+            }
           }
         }
     }

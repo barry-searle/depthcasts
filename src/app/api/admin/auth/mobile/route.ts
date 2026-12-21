@@ -6,8 +6,9 @@ import { getUserByEmail, normalizeEmail } from "@/lib/admin-store";
 /**
  * Native mobile sign-in endpoint for Android Credential Manager.
  * Verifies the Google ID token against GOOGLE_OAUTH_CLIENT_ID, checks Firestore
- * `users` RBAC allowlist, and returns a signed 7-day Bearer session token.
+ * `users` RBAC allowlist, and returns a signed 30-day Bearer session token.
  */
+const MOBILE_SESSION_TTL_SEC = 60 * 60 * 24 * 30; // 30 days
 export async function POST(request: NextRequest) {
   if (!isGoogleOAuthConfigured()) {
     return NextResponse.json(
@@ -52,7 +53,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const token = createSignedSessionToken(user.email, payload.name || user.name, user.level);
+    const token = createSignedSessionToken(
+      user.email,
+      payload.name || user.name,
+      user.level,
+      MOBILE_SESSION_TTL_SEC
+    );
     return NextResponse.json({
       token,
       user: {

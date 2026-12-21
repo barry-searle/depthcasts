@@ -55,8 +55,8 @@ class PlaybackService : MediaSessionService() {
     val player = ExoPlayer.Builder(this)
       .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
       .setHandleAudioBecomingNoisy(true)
-      .setSeekBackIncrementMs(15_000L)
-      .setSeekForwardIncrementMs(15_000L)
+      .setSeekBackIncrementMs(10_000L)
+      .setSeekForwardIncrementMs(30_000L)
       .build()
 
     val launchIntent = Intent(this, MainActivity::class.java).apply {

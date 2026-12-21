@@ -1851,13 +1851,13 @@ export function DepthcastsApp({
       setIsPlaying(false);
     });
     safeSetHandler("seekbackward", (details) => {
-      skipSecondsRef.current(-(details?.seekOffset || 15));
+      skipSecondsRef.current(-(details?.seekOffset || 10));
     });
     safeSetHandler("seekforward", (details) => {
-      skipSecondsRef.current(details?.seekOffset || 15);
+      skipSecondsRef.current(details?.seekOffset || 30);
     });
-    safeSetHandler("previoustrack", () => skipSecondsRef.current(-15));
-    safeSetHandler("nexttrack", () => skipSecondsRef.current(15));
+    safeSetHandler("previoustrack", () => skipSecondsRef.current(-10));
+    safeSetHandler("nexttrack", () => skipSecondsRef.current(30));
     safeSetHandler("seekto", (details) => {
       if (typeof details?.seekTime === "number") {
         seekToMsRef.current(details.seekTime * 1000);

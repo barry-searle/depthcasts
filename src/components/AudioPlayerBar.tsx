@@ -128,12 +128,12 @@ export function AudioPlayerBar({
 
             <button
               type="button"
-              onClick={() => onSkipSeconds(15)}
-              aria-label="Skip forward 15 seconds"
+              onClick={() => onSkipSeconds(30)}
+              aria-label="Skip forward 30 seconds"
               className="relative hidden h-10 w-10 items-center justify-center rounded-xl text-slate-200 transition hover:bg-white/10 sm:flex"
             >
               <RotateCw className="h-5 w-5" />
-              <span className="absolute text-[9px] font-bold">15</span>
+              <span className="absolute text-[9px] font-bold">30</span>
             </button>
 
             <button
@@ -179,7 +179,7 @@ export function AudioPlayerBar({
 
       {/* Main Controls Row: Transport controls on the left, Unpack + Mark as Played on the right */}
       <div className="flex items-center justify-between gap-1.5 sm:gap-2">
-        {/* Left: Transport Controls (Speed, -15s, Play/Pause, +15s) — +30% larger touch targets */}
+        {/* Left: Transport Controls (Speed, -10s, Play/Pause, +30s) — +30% larger touch targets */}
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
           <button
             type="button"
@@ -193,12 +193,12 @@ export function AudioPlayerBar({
 
           <button
             type="button"
-            onClick={() => onSkipSeconds(-15)}
-            aria-label="Rewind 15 seconds"
+            onClick={() => onSkipSeconds(-10)}
+            aria-label="Rewind 10 seconds"
             className="relative flex h-[46px] w-[46px] items-center justify-center rounded-2xl text-slate-200 transition hover:bg-white/10 active:scale-95 sm:h-[52px] sm:w-[52px]"
           >
             <RotateCcw className="h-[26px] w-[26px] sm:h-[28px] sm:w-[28px]" />
-            <span className="absolute text-[10px] font-bold sm:text-[11px]">15</span>
+            <span className="absolute text-[10px] font-bold sm:text-[11px]">10</span>
           </button>
 
           <button
@@ -216,12 +216,12 @@ export function AudioPlayerBar({
 
           <button
             type="button"
-            onClick={() => onSkipSeconds(15)}
-            aria-label="Skip forward 15 seconds"
+            onClick={() => onSkipSeconds(30)}
+            aria-label="Skip forward 30 seconds"
             className="relative flex h-[46px] w-[46px] items-center justify-center rounded-2xl text-slate-200 transition hover:bg-white/10 active:scale-95 sm:h-[52px] sm:w-[52px]"
           >
             <RotateCw className="h-[26px] w-[26px] sm:h-[28px] sm:w-[28px]" />
-            <span className="absolute text-[10px] font-bold sm:text-[11px]">15</span>
+            <span className="absolute text-[10px] font-bold sm:text-[11px]">30</span>
           </button>
 
           {/* Sleep Timer Popover (Pocket Casts-style) */}

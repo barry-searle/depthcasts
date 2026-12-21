@@ -1,6 +1,7 @@
 package com.depthcasts.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -31,8 +32,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -88,6 +88,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -95,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.depthcasts.app.R
 import com.depthcasts.app.model.AppTab
 import com.depthcasts.app.model.EpisodeBookmark
 import com.depthcasts.app.model.EpisodeRecord
@@ -156,6 +158,11 @@ fun DepthcastsRootScreen(
       error = state.authError,
       onSignInClick = onSignInClick,
     )
+    return
+  }
+
+  if (state.isLoadingEpisodes && state.episodes.isEmpty() && state.selectedEpisode == null) {
+    StartupLoadingScreen()
     return
   }
 
@@ -475,6 +482,41 @@ fun DepthcastsRootScreen(
 }
 
 @Composable
+private fun StartupLoadingScreen() {
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(ObsidianBg)
+      .padding(24.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Image(
+        painter = painterResource(id = R.drawable.depthcasts_logo),
+        contentDescription = "Depthcasts",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+          .size(104.dp)
+          .clip(RoundedCornerShape(26.dp)),
+      )
+      Spacer(Modifier.height(16.dp))
+      Text(
+        text = "Depthcasts",
+        fontSize = 22.sp,
+        fontWeight = FontWeight.Bold,
+        color = TextPrimary,
+      )
+      Spacer(Modifier.height(14.dp))
+      CircularProgressIndicator(
+        modifier = Modifier.size(24.dp),
+        strokeWidth = 2.5.dp,
+        color = AccentIndigo,
+      )
+    }
+  }
+}
+
+@Composable
 private fun SignInScreen(
   isAuthenticating: Boolean,
   error: String?,
@@ -497,20 +539,14 @@ private fun SignInScreen(
         modifier = Modifier.padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        Box(
+        Image(
+          painter = painterResource(id = R.drawable.depthcasts_logo),
+          contentDescription = "Depthcasts",
+          contentScale = ContentScale.Crop,
           modifier = Modifier
-            .size(64.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(Brush.linearGradient(listOf(AccentIndigo, AccentCyan))),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.GraphicEq,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(34.dp),
-          )
-        }
+            .size(84.dp)
+            .clip(RoundedCornerShape(22.dp)),
+        )
         Spacer(Modifier.height(16.dp))
         Text(
           text = "Depthcasts",
@@ -584,11 +620,13 @@ private fun TopBrandBar(
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Icon(
-        imageVector = Icons.Rounded.GraphicEq,
-        contentDescription = null,
-        tint = AccentCyan,
-        modifier = Modifier.size(22.dp),
+      Image(
+        painter = painterResource(id = R.drawable.depthcasts_logo),
+        contentDescription = "Depthcasts",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+          .size(28.dp)
+          .clip(RoundedCornerShape(8.dp)),
       )
       Spacer(Modifier.width(8.dp))
       Text(
@@ -1232,12 +1270,12 @@ private fun TransportControlsBar(
       ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           IconButton(
-            onClick = { onSkipSeconds(-15) },
+            onClick = { onSkipSeconds(-10) },
             modifier = Modifier.size(52.dp),
           ) {
             Icon(
               imageVector = Icons.Rounded.Replay10,
-              contentDescription = "Rewind 15s",
+              contentDescription = "Rewind 10s",
               tint = TextPrimary,
               modifier = Modifier.size(31.dp),
             )
@@ -1259,12 +1297,12 @@ private fun TransportControlsBar(
           }
           Spacer(Modifier.width(2.dp))
           IconButton(
-            onClick = { onSkipSeconds(15) },
+            onClick = { onSkipSeconds(30) },
             modifier = Modifier.size(52.dp),
           ) {
             Icon(
-              imageVector = Icons.Rounded.Forward10,
-              contentDescription = "Forward 15s",
+              imageVector = Icons.Rounded.Forward30,
+              contentDescription = "Forward 30s",
               tint = TextPrimary,
               modifier = Modifier.size(31.dp),
             )

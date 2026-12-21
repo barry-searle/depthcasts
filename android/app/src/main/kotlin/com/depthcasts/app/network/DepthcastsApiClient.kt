@@ -33,6 +33,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+class UnauthorizedException(message: String) : IOException(message)
+
 class DepthcastsApiClient(
   private val baseUrl: String = BuildConfig.API_BASE_URL.trimEnd('/'),
 ) {
@@ -86,6 +88,9 @@ class DepthcastsApiClient(
 
     client.newCall(req).execute().use { res ->
       val text = res.body?.string().orEmpty()
+      if (res.code == 401) {
+        throw UnauthorizedException("Your session expired. Please sign in again.")
+      }
       if (!res.isSuccessful) {
         throw IOException("Failed to load episodes (${res.code}): $text")
       }
@@ -161,6 +166,9 @@ class DepthcastsApiClient(
 
     client.newCall(req).execute().use { res ->
       val text = res.body?.string().orEmpty()
+      if (res.code == 401) {
+        throw UnauthorizedException("Your session expired. Please sign in again.")
+      }
       if (!res.isSuccessful) {
         throw IOException("Failed to fetch playback state (${res.code})")
       }

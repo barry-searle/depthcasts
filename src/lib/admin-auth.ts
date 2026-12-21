@@ -26,13 +26,14 @@ export interface SessionPayload {
 export function createSignedSessionToken(
   email: string,
   name?: string,
-  level: UserLevel = "user"
+  level: UserLevel = "user",
+  ttlSec: number = SESSION_TTL_SEC
 ): string {
   const payload: SessionPayload = {
     email: normalizeEmail(email),
     ...(name ? { name } : {}),
     level,
-    exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SEC,
+    exp: Math.floor(Date.now() / 1000) + ttlSec,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = crypto
