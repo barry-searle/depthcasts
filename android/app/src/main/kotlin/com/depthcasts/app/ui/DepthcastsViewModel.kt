@@ -14,6 +14,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.depthcasts.app.BuildConfig
 import com.depthcasts.app.auth.SessionPersistence
+import com.depthcasts.app.cast.CastTargetMonitor
 import com.depthcasts.app.model.AppTab
 import com.depthcasts.app.model.CreateBookmarkRequest
 import com.depthcasts.app.model.EpisodeBookmark
@@ -79,6 +80,7 @@ data class DepthcastsUiState(
   val handsFreeInvokerEnabled: Boolean = false,
   val handsFreeStatus: String = "Off",
   val pixelBudsTriggerEnabled: Boolean = true,
+  val hasCastTargets: Boolean = false,
   val pendingAutoVoiceCapture: Boolean = false,
   val statusMessage: String? = null,
 )
@@ -130,12 +132,20 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     },
   )
 
+  private val castTargetMonitor = CastTargetMonitor(
+    context = application,
+    onTargetsChanged = { available ->
+      _uiState.update { it.copy(hasCastTargets = available) }
+    },
+  )
+
   private val speeds = listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f)
 
   init {
     connectMediaController()
     startPositionTicker()
     observeHardwareButtonTriggers()
+    castTargetMonitor.start()
     if (restoredSession != null) {
       refreshEpisodes()
       syncHandsFreeListener()
@@ -263,6 +273,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
           "Off"
         },
         pixelBudsTriggerEnabled = prefs.getBoolean(PlaybackService.KEY_PIXEL_BUDS_TRIGGER, true),
+        hasCastTargets = it.hasCastTargets,
       )
     }
   }
@@ -1050,6 +1061,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   override fun onCleared() {
     sleepTimerJob?.cancel()
+    castTargetMonitor.stop()
     handsFreeInvoker.stop()
     stopTts()
     controllerFuture?.let { MediaController.releaseFuture(it) }

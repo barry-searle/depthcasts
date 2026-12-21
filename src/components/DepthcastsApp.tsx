@@ -383,7 +383,15 @@ export function DepthcastsApp({
     setIsPlaying(false);
   }, []);
 
-  const { isCasting, castDeviceName, castBanner, requestCast, pauseCast, stopCasting } = useCast({
+  const {
+    isCasting,
+    hasCastTargets,
+    castDeviceName,
+    castBanner,
+    requestCast,
+    pauseCast,
+    stopCasting,
+  } = useCast({
     audioRef,
     activeEpisode,
     currentTimeMs,
@@ -2288,25 +2296,27 @@ export function DepthcastsApp({
                 )}
               </div>
 
-              {/* Cast (rightmost icon, right-justified) */}
-              <IconTooltipButton
-                tooltip={
-                  isCasting && castDeviceName
-                    ? `Casting to ${castDeviceName}`
-                    : "Cast"
-                }
-                ariaLabel={isCasting ? "Disconnect Cast" : "Cast to device"}
-                align="right"
-                pulseDot={isCasting}
-                onClick={() => (isCasting ? stopCasting() : requestCast())}
-                className={`relative flex h-8 w-8 items-center justify-center rounded-xl transition sm:h-9 sm:w-9 ${
-                  isCasting
-                    ? "bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50"
-                    : "text-slate-400 hover:bg-white/10 hover:text-white"
-                }`}
-              >
-                <Cast className="h-4 w-4" />
-              </IconTooltipButton>
+              {/* Cast (rightmost icon, right-justified — hidden unless Cast targets exist on network) */}
+              {hasCastTargets && (
+                <IconTooltipButton
+                  tooltip={
+                    isCasting && castDeviceName
+                      ? `Casting to ${castDeviceName}`
+                      : "Cast"
+                  }
+                  ariaLabel={isCasting ? "Disconnect Cast" : "Cast to device"}
+                  align="right"
+                  pulseDot={isCasting}
+                  onClick={() => (isCasting ? stopCasting() : requestCast())}
+                  className={`relative flex h-8 w-8 items-center justify-center rounded-xl transition sm:h-9 sm:w-9 ${
+                    isCasting
+                      ? "bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50"
+                      : "text-slate-400 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <Cast className="h-4 w-4" />
+                </IconTooltipButton>
+              )}
             </div>
           </nav>
         </div>
@@ -2894,7 +2904,6 @@ export function DepthcastsApp({
         onExpandPlayer={() => setActiveTab("player")}
         isCasting={isCasting}
         castDeviceName={castDeviceName}
-        onCastClick={() => (isCasting ? stopCasting() : requestCast())}
         sleepTimerLabel={sleepTimerLabel}
         onSelectSleepTimer={handleSelectSleepTimer}
         queueCount={queue.length}

@@ -27,8 +27,14 @@ interface CastContextLike {
   requestSession: () => Promise<void>;
   getCurrentSession: () => CastSessionLike | null;
   getCastState?: () => string;
-  addEventListener: (eventType: string, listener: (ev: { sessionState?: string }) => void) => void;
-  removeEventListener?: (eventType: string, listener: (ev: { sessionState?: string }) => void) => void;
+  addEventListener: (
+    eventType: string,
+    listener: (ev: { sessionState?: string; castState?: string }) => void
+  ) => void;
+  removeEventListener?: (
+    eventType: string,
+    listener: (ev: { sessionState?: string; castState?: string }) => void
+  ) => void;
 }
 
 interface CastWindow extends Window {
@@ -36,7 +42,13 @@ interface CastWindow extends Window {
   cast?: {
     framework?: {
       CastContext: { getInstance: () => CastContextLike };
-      CastContextEventType?: { SESSION_STATE_CHANGED: string };
+      CastContextEventType?: {
+        SESSION_STATE_CHANGED: string;
+        CAST_STATE_CHANGED?: string;
+      };
+      CastState?: {
+        NO_DEVICES_AVAILABLE: string;
+      };
       SessionState?: {
         SESSION_STARTED: string;
         SESSION_RESUMED: string;
@@ -69,6 +81,8 @@ interface CastWindow extends Window {
 interface RemotePlaybackLike {
   state?: "connecting" | "connected" | "disconnected";
   prompt?: () => Promise<void>;
+  watchAvailability?: (callback: (available: boolean) => void) => Promise<number>;
+  cancelWatchAvailability?: (id?: number) => Promise<void>;
   addEventListener?: (event: string, listener: () => void) => void;
   removeEventListener?: (event: string, listener: () => void) => void;
 }
@@ -107,6 +121,8 @@ export function useCast({
   onPauseLocalAudio: () => void;
 }) {
   const [cafReady, setCafReady] = useState(false);
+  const [cafTargetsAvailable, setCafTargetsAvailable] = useState(false);
+  const [remoteTargetsAvailable, setRemoteTargetsAvailable] = useState(false);
   const [isCasting, setIsCasting] = useState(false);
   const [castDeviceName, setCastDeviceName] = useState<string | null>(null);
   const [castBanner, setCastBanner] = useState<string | null>(null);
@@ -174,6 +190,22 @@ export function useCast({
         });
         setCafReady(true);
 
+        const noDevicesState =
+          w.cast?.framework?.CastState?.NO_DEVICES_AVAILABLE || "NO_DEVICES_AVAILABLE";
+        const initialCastState = ctx.getCastState?.();
+        if (initialCastState) {
+          setCafTargetsAvailable(initialCastState !== noDevicesState);
+        }
+
+        const castStateEvent = w.cast?.framework?.CastContextEventType?.CAST_STATE_CHANGED;
+        if (castStateEvent) {
+          ctx.addEventListener(castStateEvent, (ev) => {
+            if (ev.castState) {
+              setCafTargetsAvailable(ev.castState !== noDevicesState);
+            }
+          });
+        }
+
         const eventType = w.cast?.framework?.CastContextEventType?.SESSION_STATE_CHANGED;
         const states = w.cast?.framework?.SessionState;
         if (eventType && states) {
@@ -221,11 +253,31 @@ export function useCast({
     };
   }, []);
 
-  // Track W3C Remote Playback API state changes on the <audio> element
+  // Track W3C Remote Playback API device availability & state changes on the <audio> element
   useEffect(() => {
     const audio = audioRef.current as AudioWithRemote | null;
     const remote = audio?.remote;
-    if (!remote?.addEventListener) return;
+    if (!remote) return;
+
+    let cancelled = false;
+    let watchId: number | undefined;
+
+    if (typeof remote.watchAvailability === "function") {
+      remote
+        .watchAvailability((available) => {
+          if (!cancelled) setRemoteTargetsAvailable(Boolean(available));
+        })
+        .then((id) => {
+          if (cancelled) {
+            remote.cancelWatchAvailability?.(id).catch(() => {});
+          } else {
+            watchId = id;
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setRemoteTargetsAvailable(false);
+        });
+    }
 
     const onConnect = () => {
       setIsCasting(true);
@@ -236,9 +288,13 @@ export function useCast({
       setCastDeviceName(null);
     };
 
-    remote.addEventListener("connect", onConnect);
-    remote.addEventListener("disconnect", onDisconnect);
+    remote.addEventListener?.("connect", onConnect);
+    remote.addEventListener?.("disconnect", onDisconnect);
     return () => {
+      cancelled = true;
+      if (typeof watchId === "number") {
+        remote.cancelWatchAvailability?.(watchId).catch(() => {});
+      }
       remote.removeEventListener?.("connect", onConnect);
       remote.removeEventListener?.("disconnect", onDisconnect);
     };
@@ -361,8 +417,11 @@ export function useCast({
     showCastBanner,
   ]);
 
+  const hasCastTargets = isCasting || cafTargetsAvailable || remoteTargetsAvailable;
+
   return {
     isCasting,
+    hasCastTargets,
     castDeviceName,
     castBanner,
     requestCast,

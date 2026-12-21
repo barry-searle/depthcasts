@@ -316,21 +316,6 @@ fun DepthcastsRootScreen(
               indicatorColor = AccentIndigo.copy(alpha = 0.22f),
             ),
           )
-          if (tab == AppTab.Search) {
-            NavigationBarItem(
-              selected = false,
-              onClick = onCastClick,
-              icon = { Icon(Icons.Rounded.Cast, contentDescription = "Cast") },
-              label = { Text("Cast", fontSize = 10.sp, maxLines = 1) },
-              colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = AccentCyan,
-                selectedTextColor = AccentCyan,
-                unselectedIconColor = TextMuted,
-                unselectedTextColor = TextMuted,
-                indicatorColor = AccentIndigo.copy(alpha = 0.22f),
-              ),
-            )
-          }
         }
       }
       }
@@ -344,7 +329,9 @@ fun DepthcastsRootScreen(
       TopBrandBar(
         layoutMode = state.layoutMode,
         showModeToggle = state.activeTab == AppTab.Player,
+        showCastButton = state.hasCastTargets,
         onSelectLayoutMode = onSelectLayoutMode,
+        onCastClick = onCastClick,
         onRefresh = onRefreshEpisodes,
       )
 
@@ -583,7 +570,9 @@ private fun SignInScreen(
 private fun TopBrandBar(
   layoutMode: PlayerLayoutMode,
   showModeToggle: Boolean,
+  showCastButton: Boolean,
   onSelectLayoutMode: (PlayerLayoutMode) -> Unit,
+  onCastClick: () -> Unit,
   onRefresh: () -> Unit,
 ) {
   Row(
@@ -664,6 +653,15 @@ private fun TopBrandBar(
           }
         }
         Spacer(Modifier.width(4.dp))
+      }
+      if (showCastButton) {
+        IconButton(onClick = onCastClick) {
+          Icon(
+            imageVector = Icons.Rounded.Cast,
+            contentDescription = "Cast to device",
+            tint = TextSecondary,
+          )
+        }
       }
       IconButton(onClick = onRefresh) {
         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = TextSecondary)

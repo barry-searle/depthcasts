@@ -9,7 +9,6 @@ import {
   Sparkles,
   Gauge,
   CheckCheck,
-  Cast,
   Moon,
   ListMusic,
 } from "lucide-react";
@@ -39,7 +38,6 @@ interface AudioPlayerBarProps {
   onExpandPlayer?: () => void;
   isCasting?: boolean;
   castDeviceName?: string | null;
-  onCastClick?: () => void;
   sleepTimerLabel?: string | null;
   onSelectSleepTimer?: (selection: SleepTimerSelection) => void;
   queueCount?: number;
@@ -64,7 +62,6 @@ export function AudioPlayerBar({
   onExpandPlayer,
   isCasting = false,
   castDeviceName = null,
-  onCastClick,
   sleepTimerLabel = null,
   onSelectSleepTimer,
   queueCount = 0,
@@ -305,7 +302,7 @@ export function AudioPlayerBar({
           </div>
         )}
 
-        {/* Right: +30% larger Unpack CTA + separated Mark as Played + Cast */}
+        {/* Right: +30% larger Unpack CTA + separated Mark as Played */}
         <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2.5">
           <button
             type="button"
@@ -331,26 +328,6 @@ export function AudioPlayerBar({
           >
             <CheckCheck className="h-[21px] w-[21px] sm:h-[22px] sm:w-[22px]" />
           </button>
-
-          {onCastClick && variant === "docked" && (
-            <button
-              type="button"
-              onClick={onCastClick}
-              title={
-                isCasting && castDeviceName
-                  ? `Casting to ${castDeviceName} (click to manage)`
-                  : "Cast to device"
-              }
-              aria-label={isCasting ? "Manage Cast connection" : "Cast to device"}
-              className={`hidden h-12 w-12 shrink-0 items-center justify-center rounded-2xl border transition active:scale-95 sm:flex ${
-                isCasting
-                  ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
-                  : "border-white/10 bg-white/5 text-slate-300 hover:border-cyan-400/40 hover:bg-cyan-500/15 hover:text-cyan-200"
-              }`}
-            >
-              <Cast className="h-5 w-5" />
-            </button>
-          )}
         </div>
       </div>
     </>
