@@ -323,6 +323,7 @@ export function DepthcastsApp({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastSavedSecRef = useRef<number>(-1);
   const pendingSeekMsRef = useRef<number | null>(null);
+  const autoPlayOnLoadRef = useRef<boolean>(false);
   const episodesRef = useRef(episodes);
   episodesRef.current = episodes;
 
@@ -647,6 +648,9 @@ export function DepthcastsApp({
       }
     }
 
+    const shouldAutoPlay = autoPlayOnLoadRef.current;
+    autoPlayOnLoadRef.current = false;
+
     setCurrentTimeMs(restoredMs);
     setDurationMs((activeEpisode.durationSec || 120) * 1000);
     setIsPlaying(false);
@@ -656,6 +660,18 @@ export function DepthcastsApp({
     audio.playbackRate = playbackRate;
     audio.load();
 
+    let startedAutoPlay = false;
+    const tryAutoPlay = () => {
+      if (!shouldAutoPlay || startedAutoPlay || isArgueOpenRef.current) return;
+      startedAutoPlay = true;
+      audio
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {
+          startedAutoPlay = false;
+        });
+    };
+
     const onLoadedMetadata = () => {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         setDurationMs(Math.round(audio.duration * 1000));
@@ -664,10 +680,22 @@ export function DepthcastsApp({
         audio.currentTime = restoredMs / 1000;
         setSeekTrigger((n) => n + 1);
       }
+      tryAutoPlay();
+    };
+
+    const onCanPlay = () => {
+      tryAutoPlay();
     };
 
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
-    return () => audio.removeEventListener("loadedmetadata", onLoadedMetadata);
+    audio.addEventListener("canplay", onCanPlay);
+    if (shouldAutoPlay) {
+      tryAutoPlay();
+    }
+    return () => {
+      audio.removeEventListener("loadedmetadata", onLoadedMetadata);
+      audio.removeEventListener("canplay", onCanPlay);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeEpisode.id]);
 
@@ -1176,6 +1204,7 @@ export function DepthcastsApp({
   const handleMarkAsPlayed = useCallback(() => {
     const epId = activeEpisode.id;
     const finalDur = durationMs || Math.round((activeEpisode.durationSec || 0) * 1000);
+    const wasPlaying = Boolean(audioRef.current && !audioRef.current.paused);
 
     if (audioRef.current) {
       audioRef.current.pause();
@@ -1222,6 +1251,7 @@ export function DepthcastsApp({
     );
 
     if (nextEp) {
+      autoPlayOnLoadRef.current = wasPlaying;
       setActiveEpisode(nextEp);
       setCurrentTimeMs(0);
     }
@@ -1284,15 +1314,9 @@ export function DepthcastsApp({
 
     if (!nextEp) return;
 
+    autoPlayOnLoadRef.current = true;
     setActiveEpisode(nextEp);
     setCurrentTimeMs(0);
-    setTimeout(() => {
-      const el = audioRef.current;
-      if (el) {
-        el.currentTime = 0;
-        el.play().catch(() => {});
-      }
-    }, 150);
   }, [activeEpisode.durationSec, activeEpisode.id, buildNextUpSyncPayload, durationMs, queue, syncPlaybackToCloud]);
 
   const handleUndoCompleted = useCallback(

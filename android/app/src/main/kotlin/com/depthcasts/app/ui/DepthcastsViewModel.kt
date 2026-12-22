@@ -3,8 +3,13 @@ package com.depthcasts.app.ui
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
@@ -111,9 +116,16 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   private var controllerFuture: ListenableFuture<MediaController>? = null
   private var mediaController: MediaController? = null
   private var ttsPlayer: MediaPlayer? = null
+  private var ttsAudioFocusRequest: AudioFocusRequest? = null
   private var ttsJob: Job? = null
   private var sleepTimerJob: Job? = null
   private var ttsGeneration: Long = 0L
+  private val audioManager: AudioManager? =
+    application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+  private val ttsAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+    .setUsage(AudioAttributes.USAGE_MEDIA)
+    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+    .build()
   private var cloudProgressByEpisode: MutableMap<String, EpisodePlaybackProgress> = mutableMapOf()
   private var lastCloudSyncAtMs: Long = 0L
   private val fetchedFullShowNotesIds: MutableSet<String> = mutableSetOf()
@@ -188,6 +200,12 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
             override fun onPlaybackStateChanged(playbackState: Int) {
               if (playbackState == Player.STATE_ENDED) {
                 playNextInQueue()
+              }
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+              if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && mediaItem != null) {
+                handleAutoTransitionToEpisode(mediaItem.mediaId)
               }
             }
           })
@@ -329,6 +347,8 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
           }
           if (current == null && nextSelected != null) {
             loadEpisodeAudio(nextSelected, autoPlay = false, startPositionMs = restoredPosMs)
+          } else {
+            syncUpcomingQueueToPlayer()
           }
           processNextPendingTranscription()
         }
@@ -370,13 +390,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     syncPlaybackToCloud(force = true)
   }
 
-  private fun loadEpisodeAudio(
-    episode: EpisodeRecord,
-    autoPlay: Boolean,
-    startPositionMs: Long = 0L,
-  ) {
-    if (episode.audioUrl.isBlank()) return
-    val controller = mediaController ?: return
+  private fun buildMediaItem(episode: EpisodeRecord): MediaItem {
     val rawArt = episode.artworkUrl?.trim().orEmpty()
     val resolvedArt = when {
       rawArt.startsWith("http://") || rawArt.startsWith("https://") -> rawArt
@@ -393,12 +407,56 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       .setMediaType(MediaMetadata.MEDIA_TYPE_PODCAST_EPISODE)
       .setArtworkUri(Uri.parse(resolvedArt))
       .build()
-    val item = MediaItem.Builder()
+    return MediaItem.Builder()
       .setMediaId(episode.id)
       .setUri(episode.audioUrl)
       .setMediaMetadata(metadata)
       .build()
-    controller.setMediaItem(item, startPositionMs.coerceAtLeast(0L))
+  }
+
+  private fun computeUpcomingEpisodes(
+    currentEpisode: EpisodeRecord,
+    queue: List<EpisodeRecord>,
+  ): List<EpisodeRecord> {
+    val currentIdx = queue.indexOfFirst { it.id == currentEpisode.id }
+    val remaining = queue.filter { it.id != currentEpisode.id && it.audioUrl.isNotBlank() }
+    return if (currentIdx > 0 && currentIdx < remaining.size) {
+      remaining.drop(currentIdx) + remaining.take(currentIdx)
+    } else {
+      remaining
+    }
+  }
+
+  /**
+   * Keeps ExoPlayer's native playlist after the currently playing item in sync with Next Up
+   * so the next episode automatically starts playing even when the screen is off in the car.
+   */
+  private fun syncUpcomingQueueToPlayer() {
+    val controller = mediaController ?: return
+    val currentEp = _uiState.value.selectedEpisode ?: return
+    if (controller.mediaItemCount == 0 || controller.currentMediaItem?.mediaId != currentEp.id) return
+
+    val upcoming = computeUpcomingEpisodes(currentEp, _uiState.value.nextUpQueue)
+    val afterIndex = controller.currentMediaItemIndex + 1
+    if (afterIndex < controller.mediaItemCount) {
+      controller.removeMediaItems(afterIndex, controller.mediaItemCount)
+    }
+    if (upcoming.isNotEmpty()) {
+      controller.addMediaItems(upcoming.map(::buildMediaItem))
+    }
+  }
+
+  private fun loadEpisodeAudio(
+    episode: EpisodeRecord,
+    autoPlay: Boolean,
+    startPositionMs: Long = 0L,
+  ) {
+    if (episode.audioUrl.isBlank()) return
+    val controller = mediaController ?: return
+    val upcoming = computeUpcomingEpisodes(episode, _uiState.value.nextUpQueue)
+    val items = listOf(buildMediaItem(episode)) + upcoming.map(::buildMediaItem)
+    controller.setMediaItems(items, /* startIndex = */ 0, startPositionMs.coerceAtLeast(0L))
+    controller.playWhenReady = autoPlay
     controller.prepare()
     controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
     if (autoPlay) controller.play()
@@ -474,6 +532,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       val filtered = state.nextUpQueue.filterNot { it.id == episode.id }
       state.copy(nextUpQueue = listOf(episode) + filtered)
     }
+    syncUpcomingQueueToPlayer()
     syncPlaybackToCloud(force = true, includeNextUpOrder = true)
     processNextPendingTranscription()
   }
@@ -483,6 +542,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       val filtered = state.nextUpQueue.filterNot { it.id == episode.id }
       state.copy(nextUpQueue = filtered + episode)
     }
+    syncUpcomingQueueToPlayer()
     syncPlaybackToCloud(force = true, includeNextUpOrder = true)
     processNextPendingTranscription()
   }
@@ -491,6 +551,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     _uiState.update { state ->
       state.copy(nextUpQueue = state.nextUpQueue.filterNot { it.id == episodeId })
     }
+    syncUpcomingQueueToPlayer()
     syncPlaybackToCloud(force = true, includeNextUpOrder = true)
   }
 
@@ -502,6 +563,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
         nextUpQueue = listOf(episode) + filtered,
       )
     }
+    syncUpcomingQueueToPlayer()
     viewModelScope.launch {
       runCatching {
         api.savePlaybackState(
@@ -543,6 +605,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       list.add(toIndex, moved)
       state.copy(nextUpQueue = list)
     }
+    syncUpcomingQueueToPlayer()
     syncPlaybackToCloud(force = true, includeNextUpOrder = true)
     processNextPendingTranscription()
   }
@@ -581,6 +644,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
   fun markCurrentEpisodeAsPlayed() {
     val state = _uiState.value
     val ep = state.selectedEpisode ?: return
+    val wasPlaying = state.isPlaying || (mediaController?.isPlaying == true)
     mediaController?.pause()
 
     val currentIdx = state.nextUpQueue.indexOfFirst { it.id == ep.id }
@@ -614,7 +678,95 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     if (nextEp != null) {
-      selectEpisode(nextEp, autoPlay = false)
+      selectEpisode(nextEp, autoPlay = wasPlaying)
+    }
+  }
+
+  /**
+   * Called when ExoPlayer automatically advances from a finished episode to the next queued
+   * MediaItem inside PlaybackService (works even with screen locked in the car).
+   */
+  private fun handleAutoTransitionToEpisode(nextEpisodeId: String) {
+    val state = _uiState.value
+    val finishedEp = state.selectedEpisode
+    if (finishedEp?.id == nextEpisodeId) return
+
+    val nextEp = state.nextUpQueue.find { it.id == nextEpisodeId }
+      ?: state.episodes.find { it.id == nextEpisodeId }
+      ?: return
+
+    val remaining = if (finishedEp != null) {
+      state.nextUpQueue.filterNot { it.id == finishedEp.id }
+    } else {
+      state.nextUpQueue
+    }
+
+    if (finishedEp != null) {
+      val finalDur = state.durationMs.takeIf { it > 0 }
+        ?: ((finishedEp.durationSec ?: 0.0) * 1000.0).toLong()
+      viewModelScope.launch {
+        runCatching {
+          api.savePlaybackState(
+            PlaybackUpdateRequest(
+              episodeId = finishedEp.id,
+              positionMs = finalDur,
+              durationMs = finalDur,
+              completed = true,
+              lastEpisodeId = nextEp.id,
+              nextUpOrder = remaining.map { it.id },
+            ),
+          )
+        }
+      }
+    }
+
+    if (state.sleepTimerEndOfEpisode) {
+      mediaController?.pause()
+      _uiState.update {
+        it.copy(
+          isPlaying = false,
+          sleepTimerLabel = null,
+          sleepTimerEndOfEpisode = false,
+          playedEpisodeIds = if (finishedEp != null) it.playedEpisodeIds + finishedEp.id else it.playedEpisodeIds,
+          nextUpQueue = remaining,
+          selectedEpisode = nextEp,
+          unpackMessages = emptyList(),
+          positionMs = 0L,
+          durationMs = ((nextEp.durationSec ?: 0.0) * 1000.0).toLong(),
+        )
+      }
+      return
+    }
+
+    val savedPosMs = cloudProgressByEpisode[nextEp.id]?.positionMs ?: 0L
+    val nextDurMs = ((nextEp.durationSec ?: 0.0) * 1000.0).toLong()
+    val resumePosMs = if (savedPosMs > 2_000L && (nextDurMs == 0L || savedPosMs < nextDurMs - 15_000L)) {
+      savedPosMs
+    } else {
+      0L
+    }
+
+    _uiState.update {
+      it.copy(
+        playedEpisodeIds = if (finishedEp != null) it.playedEpisodeIds + finishedEp.id else it.playedEpisodeIds,
+        nextUpQueue = remaining,
+        selectedEpisode = nextEp,
+        unpackMessages = emptyList(),
+        positionMs = resumePosMs,
+        durationMs = nextDurMs,
+        isPlaying = true,
+      )
+    }
+
+    mediaController?.let { controller ->
+      if (resumePosMs > 0L) {
+        controller.seekTo(resumePosMs)
+      }
+      controller.setPlaybackSpeed(_uiState.value.playbackSpeed)
+      if (!controller.playWhenReady) {
+        controller.playWhenReady = true
+        controller.play()
+      }
     }
   }
 
@@ -917,6 +1069,72 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     }
   }
 
+  /**
+   * Ensures any lingering Bluetooth HFP/SCO voice-call route from speech recognition has torn down
+   * and gives car Bluetooth head units a brief moment to switch back to A2DP stereo media audio.
+   */
+  private suspend fun prepareBluetoothMediaRoute() {
+    val am = audioManager ?: return
+    runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val commType = am.communicationDevice?.type
+        if (commType == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+          commType == AudioDeviceInfo.TYPE_BLE_HEADSET
+        ) {
+          am.clearCommunicationDevice()
+        }
+      } else {
+        @Suppress("DEPRECATION")
+        if (am.isBluetoothScoOn) {
+          am.stopBluetoothSco()
+          am.isBluetoothScoOn = false
+        }
+      }
+    }
+
+    // Wait up to 1.2s if the system is still transitioning out of MODE_IN_COMMUNICATION / CALL
+    var waited = 0
+    while (am.mode != AudioManager.MODE_NORMAL && waited < 12) {
+      delay(100L)
+      waited += 1
+    }
+
+    // Car Bluetooth head units need a short settle window after HFP teardown to unmute A2DP
+    val hasBluetoothA2dp = runCatching {
+      am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { dev ->
+        dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+          dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+          dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+      }
+    }.getOrDefault(false)
+    if (hasBluetoothA2dp) {
+      delay(400L)
+    }
+  }
+
+  private fun requestTtsAudioFocus() {
+    val am = audioManager ?: return
+    abandonTtsAudioFocus()
+    val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+      .setAudioAttributes(ttsAudioAttributes)
+      .setWillPauseWhenDucked(false)
+      .setAcceptsDelayedFocusGain(false)
+      .setOnAudioFocusChangeListener { focusChange ->
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+          stopTts()
+        }
+      }
+      .build()
+    ttsAudioFocusRequest = req
+    runCatching { am.requestAudioFocus(req) }
+  }
+
+  private fun abandonTtsAudioFocus() {
+    val req = ttsAudioFocusRequest ?: return
+    ttsAudioFocusRequest = null
+    runCatching { audioManager?.abandonAudioFocusRequest(req) }
+  }
+
   private fun speakWithChirpTts(text: String) {
     stopTts()
     mediaController?.pause()
@@ -925,22 +1143,41 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       _uiState.update { it.copy(isSpeakingTts = true) }
       runCatching {
         val bytes = api.synthesizeSpeech(text)
-        if (!isActive || myGen != ttsGeneration || bytes.isEmpty()) return@runCatching
+        if (!isActive || myGen != ttsGeneration) return@runCatching
+        if (bytes.isEmpty()) {
+          _uiState.update { it.copy(isSpeakingTts = false) }
+          return@runCatching
+        }
         val tmpFile = File.createTempFile("depthcasts_tts_", ".mp3", getApplication<Application>().cacheDir)
         tmpFile.writeBytes(bytes)
         if (!isActive || myGen != ttsGeneration) {
           tmpFile.delete()
           return@runCatching
         }
+
+        // Release any lingering Bluetooth HFP/SCO mic channel and acquire USAGE_MEDIA focus
+        // so car Bluetooth A2DP speakers actively route the TTS response.
+        mediaController?.pause()
+        prepareBluetoothMediaRoute()
+        if (!isActive || myGen != ttsGeneration) {
+          tmpFile.delete()
+          return@runCatching
+        }
+        requestTtsAudioFocus()
+
         val mp = MediaPlayer().apply {
+          setAudioAttributes(ttsAudioAttributes)
           setDataSource(tmpFile.absolutePath)
+          setVolume(1.0f, 1.0f)
           setOnCompletionListener {
+            abandonTtsAudioFocus()
             if (myGen == ttsGeneration) {
               _uiState.update { s -> s.copy(isSpeakingTts = false) }
             }
             tmpFile.delete()
           }
           setOnErrorListener { _, _, _ ->
+            abandonTtsAudioFocus()
             if (myGen == ttsGeneration) {
               _uiState.update { s -> s.copy(isSpeakingTts = false) }
             }
@@ -952,6 +1189,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
           start()
         }
         if (!isActive || myGen != ttsGeneration) {
+          abandonTtsAudioFocus()
           runCatching {
             mp.stop()
             mp.release()
@@ -961,6 +1199,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
         }
         ttsPlayer = mp
       }.onFailure {
+        abandonTtsAudioFocus()
         if (myGen == ttsGeneration) {
           _uiState.update { it.copy(isSpeakingTts = false) }
         }
@@ -972,6 +1211,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     ttsGeneration += 1L
     ttsJob?.cancel()
     ttsJob = null
+    abandonTtsAudioFocus()
     runCatching {
       ttsPlayer?.stop()
       ttsPlayer?.release()
