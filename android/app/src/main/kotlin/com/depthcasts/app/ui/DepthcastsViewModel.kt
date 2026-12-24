@@ -1002,11 +1002,25 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   fun closeUnpack(resumeWithRewind: Boolean = false) {
     stopTts()
+    val state = _uiState.value
+    val rewindPos = if (resumeWithRewind) {
+      (state.unpackTimestampMs - 5_000L).coerceAtLeast(0L)
+    } else {
+      state.positionMs
+    }
     _uiState.update { it.copy(isUnpackOpen = false, pendingAutoVoiceCapture = false) }
     if (resumeWithRewind) {
-      val rewindPos = (_uiState.value.unpackTimestampMs - 5_000L).coerceAtLeast(0L)
       seekToMs(rewindPos)
-      mediaController?.play()
+    }
+    val controller = mediaController
+    val selected = state.selectedEpisode
+    if (controller != null && selected != null) {
+      if (controller.mediaItemCount == 0) {
+        loadEpisodeAudio(selected, autoPlay = true, startPositionMs = rewindPos)
+      } else {
+        controller.playWhenReady = true
+        controller.play()
+      }
     }
     syncHandsFreeListener()
   }
