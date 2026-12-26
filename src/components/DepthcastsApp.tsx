@@ -2547,6 +2547,20 @@ export function DepthcastsApp({
             isFollowed={followedPodcasts.some(
               (p) => p.feedUrl.toLowerCase() === selectedPodcast.feedUrl.toLowerCase()
             )}
+            autoDownload={
+              followedPodcasts.find(
+                (p) => p.feedUrl.toLowerCase() === selectedPodcast.feedUrl.toLowerCase()
+              )?.autoTranscribe ?? false
+            }
+            onToggleAutoDownload={async (nextVal) => {
+              const match = followedPodcasts.find(
+                (p) => p.feedUrl.toLowerCase() === selectedPodcast.feedUrl.toLowerCase()
+              );
+              const targetId = match?.id || selectedPodcast.followedId;
+              if (targetId) {
+                await handleToggleAutoTranscribe(targetId, nextVal);
+              }
+            }}
             onFollow={async () => {
               await handleFollowPodcast({
                 feedUrl: selectedPodcast.feedUrl,

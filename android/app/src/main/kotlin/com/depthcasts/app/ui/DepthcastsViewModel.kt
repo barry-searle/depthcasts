@@ -25,14 +25,17 @@ import com.depthcasts.app.model.CreateBookmarkRequest
 import com.depthcasts.app.model.EpisodeBookmark
 import com.depthcasts.app.model.EpisodePlaybackProgress
 import com.depthcasts.app.model.EpisodeRecord
+import com.depthcasts.app.model.FollowedPodcast
 import com.depthcasts.app.model.ListeningSummaryResponse
 import com.depthcasts.app.model.MobileUser
 import com.depthcasts.app.model.PlaybackUpdateRequest
 import com.depthcasts.app.model.PlayerLayoutMode
 import com.depthcasts.app.model.QueueDateSort
+import com.depthcasts.app.model.RssFeedEpisode
 import com.depthcasts.app.model.TranscriptSegment
 import com.depthcasts.app.model.UnpackMessage
 import com.depthcasts.app.model.sortEpisodesByPubDate
+import com.depthcasts.app.model.sortFollowedPodcastsByLatestDate
 import com.depthcasts.app.network.DepthcastsApiClient
 import com.depthcasts.app.network.UnauthorizedException
 import com.depthcasts.app.playback.PlaybackService
@@ -56,6 +59,14 @@ data class DepthcastsUiState(
   val isLoadingEpisodes: Boolean = false,
   val episodes: List<EpisodeRecord> = emptyList(),
   val nextUpQueue: List<EpisodeRecord> = emptyList(),
+  val followedPodcasts: List<FollowedPodcast> = emptyList(),
+  val followingSort: QueueDateSort = QueueDateSort.NewestFirst,
+  val isCheckingFollowed: Boolean = false,
+  val followingStatusMessage: String? = null,
+  val selectedFollowedShow: FollowedPodcast? = null,
+  val selectedShowEpisodes: List<RssFeedEpisode> = emptyList(),
+  val isLoadingShowEpisodes: Boolean = false,
+  val ingestingFeedEpisodeGuid: String? = null,
   val playedEpisodeIds: Set<String> = emptySet(),
   val bookmarksByEpisode: Map<String, List<EpisodeBookmark>> = emptyMap(),
   val summaryEpisode: EpisodeRecord? = null,
@@ -130,6 +141,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     .build()
   private var cloudProgressByEpisode: MutableMap<String, EpisodePlaybackProgress> = mutableMapOf()
   private var lastCloudSyncAtMs: Long = 0L
+  private var hasAutoCheckedFollowed = false
   private val fetchedFullShowNotesIds: MutableSet<String> = mutableSetOf()
 
   private val handsFreeInvoker = HandsFreeInvoker(
@@ -305,6 +317,8 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
         .onSuccess { list ->
           val playbackState = runCatching { api.fetchPlaybackState() }.getOrNull()
           val allBookmarks = runCatching { api.fetchBookmarks() }.getOrDefault(emptyList())
+          val followedRaw = runCatching { api.fetchFollowedPodcasts() }.getOrDefault(emptyList())
+          val sortedFollowed = sortFollowedPodcastsByLatestDate(followedRaw, _uiState.value.followingSort)
           val groupedBookmarks = allBookmarks.groupBy { it.episodeId }
           if (playbackState != null) {
             cloudProgressByEpisode.putAll(playbackState.progressByEpisode)
@@ -340,6 +354,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               isLoadingEpisodes = false,
               episodes = list,
               nextUpQueue = mergedQueue,
+              followedPodcasts = sortedFollowed,
               playedEpisodeIds = playbackState?.playedEpisodeIds?.toSet() ?: it.playedEpisodeIds,
               bookmarksByEpisode = groupedBookmarks,
               transcriptAutoScroll = cloudAutoScroll ?: it.transcriptAutoScroll,
@@ -353,6 +368,10 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
             syncUpcomingQueueToPlayer()
           }
           processNextPendingTranscription()
+          if (!hasAutoCheckedFollowed && sortedFollowed.isNotEmpty()) {
+            hasAutoCheckedFollowed = true
+            checkFollowedForNewEpisodes(silent = true)
+          }
         }
         .onFailure { err ->
           if (err is UnauthorizedException) {
@@ -587,6 +606,210 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       setTab(AppTab.Player)
     }
     openUnpack(atTimestampMs = null, autoStartMic = true)
+  }
+
+  fun setFollowingSort(sort: QueueDateSort) {
+    _uiState.update { state ->
+      state.copy(
+        followingSort = sort,
+        followedPodcasts = sortFollowedPodcastsByLatestDate(state.followedPodcasts, sort),
+      )
+    }
+  }
+
+  fun toggleShowAutoDownload(showId: String, enabled: Boolean) {
+    _uiState.update { state ->
+      val updatedList = state.followedPodcasts.map {
+        if (it.id == showId) it.copy(autoTranscribe = enabled) else it
+      }
+      val updatedSelected = state.selectedFollowedShow?.let { sel ->
+        if (sel.id == showId) sel.copy(autoTranscribe = enabled) else sel
+      }
+      state.copy(
+        followedPodcasts = updatedList,
+        selectedFollowedShow = updatedSelected,
+      )
+    }
+    viewModelScope.launch {
+      runCatching { api.setShowAutoDownload(showId, enabled) }
+        .onSuccess { updated ->
+          if (updated != null) {
+            _uiState.update { state ->
+              val refreshed = state.followedPodcasts.map {
+                if (it.id == updated.id) updated else it
+              }
+              state.copy(
+                followedPodcasts = sortFollowedPodcastsByLatestDate(refreshed, state.followingSort),
+                selectedFollowedShow = state.selectedFollowedShow?.let { sel ->
+                  if (sel.id == updated.id) updated else sel
+                },
+              )
+            }
+          }
+        }
+    }
+  }
+
+  fun unfollowShow(showId: String) {
+    _uiState.update { state ->
+      state.copy(
+        followedPodcasts = state.followedPodcasts.filterNot { it.id == showId },
+        selectedFollowedShow = state.selectedFollowedShow?.takeUnless { it.id == showId },
+      )
+    }
+    viewModelScope.launch {
+      runCatching { api.unfollowPodcast(showId) }
+    }
+  }
+
+  /**
+   * Checks followed shows for newly published episodes. Any new episodes from shows
+   * with Auto-download enabled are automatically added to Up Next and synced to ExoPlayer.
+   */
+  fun checkFollowedForNewEpisodes(
+    showId: String? = null,
+    queueLatestIfNoneNew: Boolean = false,
+    silent: Boolean = false,
+  ) {
+    viewModelScope.launch {
+      if (!silent) {
+        _uiState.update { it.copy(isCheckingFollowed = true, followingStatusMessage = null) }
+      }
+      runCatching { api.checkFollowedPodcasts(showId, queueLatestIfNoneNew) }
+        .onSuccess { res ->
+          if (res == null) {
+            if (!silent) {
+              _uiState.update {
+                it.copy(
+                  isCheckingFollowed = false,
+                  followingStatusMessage = "Could not check followed shows.",
+                )
+              }
+            }
+            return@onSuccess
+          }
+
+          val newEps = res.newEpisodes
+          _uiState.update { state ->
+            val sortedShows = if (res.podcasts.isNotEmpty()) {
+              sortFollowedPodcastsByLatestDate(res.podcasts, state.followingSort)
+            } else {
+              state.followedPodcasts
+            }
+            val existingEpIds = state.episodes.map { it.id }.toSet()
+            val mergedEpisodes = state.episodes + newEps.filter { it.id !in existingEpIds }
+
+            val existingQueueIds = state.nextUpQueue.map { it.id }.toSet()
+            val newlyQueued = newEps.filter { it.id !in existingQueueIds }
+            // Auto-downloaded new episodes are automatically added to Up Next
+            val updatedQueue = state.nextUpQueue + newlyQueued
+
+            val msg = when {
+              silent && newlyQueued.isEmpty() -> state.followingStatusMessage
+              newlyQueued.isNotEmpty() ->
+                "Auto-downloaded ${newlyQueued.size} new episode${if (newlyQueued.size == 1) "" else "s"} to Up Next."
+              else ->
+                "Checked ${res.checkedCount} show${if (res.checkedCount == 1) "" else "s"} — all caught up."
+            }
+
+            state.copy(
+              isCheckingFollowed = false,
+              followedPodcasts = sortedShows,
+              episodes = mergedEpisodes,
+              nextUpQueue = updatedQueue,
+              followingStatusMessage = msg,
+            )
+          }
+
+          if (newEps.isNotEmpty()) {
+            syncUpcomingQueueToPlayer()
+            syncPlaybackToCloud(force = true, includeNextUpOrder = true)
+            processNextPendingTranscription()
+          }
+        }
+        .onFailure { err ->
+          if (!silent) {
+            _uiState.update {
+              it.copy(
+                isCheckingFollowed = false,
+                followingStatusMessage = err.message ?: "Failed to check followed shows.",
+              )
+            }
+          }
+        }
+    }
+  }
+
+  fun openFollowedShow(show: FollowedPodcast) {
+    _uiState.update {
+      it.copy(
+        selectedFollowedShow = show,
+        selectedShowEpisodes = emptyList(),
+        isLoadingShowEpisodes = true,
+      )
+    }
+    viewModelScope.launch {
+      runCatching { api.fetchRssFeed(show.feedUrl) }
+        .onSuccess { feed ->
+          _uiState.update { state ->
+            if (state.selectedFollowedShow?.id != show.id) return@update state
+            state.copy(
+              selectedShowEpisodes = feed?.episodes ?: emptyList(),
+              isLoadingShowEpisodes = false,
+            )
+          }
+        }
+        .onFailure {
+          _uiState.update { it.copy(isLoadingShowEpisodes = false) }
+        }
+    }
+  }
+
+  fun closeFollowedShow() {
+    _uiState.update {
+      it.copy(
+        selectedFollowedShow = null,
+        selectedShowEpisodes = emptyList(),
+        isLoadingShowEpisodes = false,
+      )
+    }
+  }
+
+  fun ingestFeedEpisode(
+    ep: RssFeedEpisode,
+    podcastTitle: String,
+    fallbackArt: String?,
+    mode: String, // "play" | "next" | "last"
+  ) {
+    val key = ep.guid.ifBlank { ep.audioUrl }
+    viewModelScope.launch {
+      _uiState.update { it.copy(ingestingFeedEpisodeGuid = key) }
+      runCatching { api.ingestFeedEpisode(ep, podcastTitle, fallbackArt) }
+        .onSuccess { record ->
+          _uiState.update { it.copy(ingestingFeedEpisodeGuid = null) }
+          if (record != null) {
+            _uiState.update { state ->
+              val updatedEps = if (state.episodes.any { it.id == record.id }) {
+                state.episodes.map { if (it.id == record.id) record else it }
+              } else {
+                listOf(record) + state.episodes
+              }
+              state.copy(episodes = updatedEps)
+            }
+            when (mode) {
+              "next" -> playNext(record)
+              "last" -> playLast(record)
+              else -> {
+                closeFollowedShow()
+                selectEpisode(record, autoPlay = true)
+              }
+            }
+          }
+        }
+        .onFailure {
+          _uiState.update { it.copy(ingestingFeedEpisodeGuid = null) }
+        }
+    }
   }
 
   fun setTab(tab: AppTab) {

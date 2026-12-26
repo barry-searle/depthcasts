@@ -30,19 +30,26 @@ export async function POST(request: NextRequest) {
     const now = new Date().toISOString();
 
     for (const podcast of targets) {
-      if (!body.id && !podcast.autoTranscribe) continue;
-
       try {
         const parsed = await parseRssFeedDirect(podcast.feedUrl);
         const seen = new Set(podcast.seenGuids || []);
         const unseen = parsed.episodes.filter((ep) => !seen.has(ep.guid));
+        const shouldAutoDownload = Boolean(podcast.autoTranscribe);
 
-        for (const ep of unseen.slice(0, 3)) {
-          const hydrated = await hydrateFeedEpisode(ep, podcast.podcastTitle);
-          newEpisodes.push(hydrated);
+        // Only auto-download & auto-add to Next Up for shows with Auto-download enabled
+        // (or when explicitly triggered for a specific show with queueLatestIfNoneNew)
+        if (shouldAutoDownload) {
+          for (const ep of unseen.slice(0, 3)) {
+            const hydrated = await hydrateFeedEpisode(ep, podcast.podcastTitle);
+            newEpisodes.push(hydrated);
+          }
         }
 
-        if (unseen.length === 0 && body.queueLatestIfNoneNew && parsed.episodes[0]) {
+        if (
+          (unseen.length === 0 || !shouldAutoDownload) &&
+          body.queueLatestIfNoneNew &&
+          parsed.episodes[0]
+        ) {
           const hydrated = await hydrateFeedEpisode(parsed.episodes[0], podcast.podcastTitle);
           newEpisodes.push(hydrated);
         }

@@ -2,23 +2,33 @@ package com.depthcasts.app.network
 
 import com.depthcasts.app.BuildConfig
 import com.depthcasts.app.model.BookmarksResponse
+import com.depthcasts.app.model.CheckFollowingRequest
+import com.depthcasts.app.model.CheckFollowingResponse
 import com.depthcasts.app.model.CreateBookmarkRequest
 import com.depthcasts.app.model.CreateBookmarkResponse
 import com.depthcasts.app.model.EpisodeBookmark
 import com.depthcasts.app.model.EpisodeRecord
 import com.depthcasts.app.model.EpisodesResponse
+import com.depthcasts.app.model.FollowedPodcast
+import com.depthcasts.app.model.FollowedPodcastsResponse
 import com.depthcasts.app.model.GenerateSummaryResponse
+import com.depthcasts.app.model.IngestEpisodeRequest
+import com.depthcasts.app.model.IngestEpisodeResponse
 import com.depthcasts.app.model.ListeningSummaryResponse
 import com.depthcasts.app.model.ListeningSummaryResult
 import com.depthcasts.app.model.MobileAuthRequest
 import com.depthcasts.app.model.MobileAuthResponse
 import com.depthcasts.app.model.PlaybackStateResponse
 import com.depthcasts.app.model.PlaybackUpdateRequest
+import com.depthcasts.app.model.RssFeedEpisode
+import com.depthcasts.app.model.RssFeedResponse
 import com.depthcasts.app.model.ShowNotesRequest
 import com.depthcasts.app.model.ShowNotesResponse
 import com.depthcasts.app.model.TtsRequest
 import com.depthcasts.app.model.UnpackMessage
 import com.depthcasts.app.model.UnpackRequest
+import com.depthcasts.app.model.UpdateFollowingRequest
+import com.depthcasts.app.model.UpdateFollowingResponse
 import com.depthcasts.app.model.UserPlaybackState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -268,6 +278,111 @@ class DepthcastsApiClient(
         json.decodeFromString(ShowNotesResponse.serializer(), text)
       }
     }
+
+  suspend fun fetchFollowedPodcasts(): List<FollowedPodcast> = withContext(Dispatchers.IO) {
+    val req = Request.Builder()
+      .url("$baseUrl/api/following")
+      .withAuth()
+      .get()
+      .build()
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) return@withContext emptyList()
+      json.decodeFromString(FollowedPodcastsResponse.serializer(), text).podcasts
+    }
+  }
+
+  suspend fun setShowAutoDownload(id: String, enabled: Boolean): FollowedPodcast? =
+    withContext(Dispatchers.IO) {
+      val bodyStr = json.encodeToString(
+        UpdateFollowingRequest.serializer(),
+        UpdateFollowingRequest(id = id, autoTranscribe = enabled, autoDownload = enabled),
+      )
+      val req = Request.Builder()
+        .url("$baseUrl/api/following")
+        .withAuth()
+        .patch(bodyStr.toRequestBody(jsonMediaType))
+        .build()
+      client.newCall(req).execute().use { res ->
+        val text = res.body?.string().orEmpty()
+        if (!res.isSuccessful) return@withContext null
+        json.decodeFromString(UpdateFollowingResponse.serializer(), text).podcast
+      }
+    }
+
+  suspend fun unfollowPodcast(id: String): Boolean = withContext(Dispatchers.IO) {
+    val req = Request.Builder()
+      .url("$baseUrl/api/following?id=$id")
+      .withAuth()
+      .delete()
+      .build()
+    client.newCall(req).execute().use { res -> res.isSuccessful }
+  }
+
+  suspend fun checkFollowedPodcasts(
+    id: String? = null,
+    queueLatestIfNoneNew: Boolean = false,
+  ): CheckFollowingResponse? = withContext(Dispatchers.IO) {
+    val bodyStr = json.encodeToString(
+      CheckFollowingRequest.serializer(),
+      CheckFollowingRequest(id = id, queueLatestIfNoneNew = queueLatestIfNoneNew),
+    )
+    val req = Request.Builder()
+      .url("$baseUrl/api/following/check")
+      .withAuth()
+      .post(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) return@withContext null
+      json.decodeFromString(CheckFollowingResponse.serializer(), text)
+    }
+  }
+
+  suspend fun fetchRssFeed(feedUrl: String): RssFeedResponse? = withContext(Dispatchers.IO) {
+    val escaped = feedUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+    val bodyStr = """{"feedUrl":"$escaped"}"""
+    val req = Request.Builder()
+      .url("$baseUrl/api/rss")
+      .withAuth()
+      .post(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) return@withContext null
+      json.decodeFromString(RssFeedResponse.serializer(), text)
+    }
+  }
+
+  suspend fun ingestFeedEpisode(
+    ep: RssFeedEpisode,
+    podcastTitle: String,
+    fallbackArt: String? = null,
+  ): EpisodeRecord? = withContext(Dispatchers.IO) {
+    val payload = IngestEpisodeRequest(
+      guid = ep.guid,
+      audioUrl = ep.audioUrl,
+      transcriptUrl = ep.transcriptUrl,
+      transcriptType = ep.transcriptType,
+      title = ep.title,
+      podcastTitle = podcastTitle,
+      description = ep.description,
+      pubDate = ep.pubDate,
+      durationSec = ep.durationSec,
+      artworkUrl = ep.artworkUrl ?: fallbackArt,
+    )
+    val bodyStr = json.encodeToString(IngestEpisodeRequest.serializer(), payload)
+    val req = Request.Builder()
+      .url("$baseUrl/api/episodes/ingest")
+      .withAuth()
+      .post(bodyStr.toRequestBody(jsonMediaType))
+      .build()
+    client.newCall(req).execute().use { res ->
+      val text = res.body?.string().orEmpty()
+      if (!res.isSuccessful) return@withContext null
+      json.decodeFromString(IngestEpisodeResponse.serializer(), text).episode
+    }
+  }
 
   /**
    * Triggers background transcription for the highest-priority untranscribed

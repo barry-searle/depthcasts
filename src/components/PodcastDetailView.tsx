@@ -17,6 +17,7 @@ import {
   Calendar,
   Maximize2,
   ArrowUpToLine,
+  Download,
 } from "lucide-react";
 import { EpisodeRecord, RssFeedEpisode, RssFeedResult } from "@/lib/types";
 import { formatDurationSec } from "@/lib/time";
@@ -43,6 +44,8 @@ export interface SelectedPodcastTarget {
 interface PodcastDetailViewProps {
   podcast: SelectedPodcastTarget;
   isFollowed: boolean;
+  autoDownload?: boolean;
+  onToggleAutoDownload?: (nextValue: boolean) => Promise<void>;
   onFollow: () => Promise<void>;
   onUnfollow: () => Promise<void>;
   onBack: () => void;
@@ -73,6 +76,8 @@ function formatPubDate(raw?: string): string | null {
 export function PodcastDetailView({
   podcast,
   isFollowed,
+  autoDownload = false,
+  onToggleAutoDownload,
   onFollow,
   onUnfollow,
   onBack,
@@ -245,6 +250,18 @@ export function PodcastDetailView({
                   <Check className="h-3 w-3" />
                   Following
                 </span>
+              )}
+              {isFollowed && onToggleAutoDownload && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 font-medium text-slate-200 transition hover:border-emerald-400/40">
+                  <input
+                    type="checkbox"
+                    checked={autoDownload}
+                    onChange={(e) => void onToggleAutoDownload(e.target.checked)}
+                    className="accent-indigo-500"
+                  />
+                  <Download className="h-3 w-3 text-emerald-400" />
+                  Auto-download new episodes → Up Next
+                </label>
               )}
             </div>
 

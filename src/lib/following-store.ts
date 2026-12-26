@@ -48,6 +48,23 @@ export function computeFeedId(feedUrl: string): string {
 }
 
 /**
+ * Sorts followed shows in reverse chronological order by their most recent episode date
+ * (`latestPubDate`), falling back to `followedAt` when a show has no episode date yet.
+ */
+export function sortFollowedShowsByLatestEpisode(list: FollowedPodcast[]): FollowedPodcast[] {
+  return [...list].sort((a, b) => {
+    const ta = a.latestPubDate ? Date.parse(a.latestPubDate) : Number.NaN;
+    const tb = b.latestPubDate ? Date.parse(b.latestPubDate) : Number.NaN;
+    const validA = Number.isFinite(ta);
+    const validB = Number.isFinite(tb);
+    if (validA && validB && tb !== ta) return tb - ta;
+    if (validA && !validB) return -1;
+    if (!validA && validB) return 1;
+    return (b.followedAt || "").localeCompare(a.followedAt || "");
+  });
+}
+
+/**
  * Lists followed podcasts strictly scoped to a single user.
  * For the initial admin only, performs a one-time migration from the legacy
  * top-level `followed_podcasts` collection if their user-scoped collection is empty.
@@ -60,7 +77,7 @@ export async function listFollowedPodcasts(userEmail: string): Promise<FollowedP
     const snap = await col.get();
     if (!snap.empty) {
       const list = snap.docs.map((d) => d.data() as FollowedPodcast);
-      return list.sort((a, b) => (b.followedAt || "").localeCompare(a.followedAt || ""));
+      return sortFollowedShowsByLatestEpisode(list);
     }
 
     // One-time migration for initial admin only so existing subscriptions aren't lost
@@ -73,7 +90,7 @@ export async function listFollowedPodcasts(userEmail: string): Promise<FollowedP
           migrated.push(data);
           await col.doc(data.id || doc.id).set(data, { merge: true });
         }
-        return migrated.sort((a, b) => (b.followedAt || "").localeCompare(a.followedAt || ""));
+        return sortFollowedShowsByLatestEpisode(migrated);
       }
     }
 

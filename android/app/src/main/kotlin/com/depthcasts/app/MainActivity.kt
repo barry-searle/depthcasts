@@ -113,6 +113,13 @@ class MainActivity : ComponentActivity() {
           onOpenShowNotes = { viewModel.openShowNotes(it) },
           onCloseShowNotes = { viewModel.closeShowNotes() },
           onRefreshShowNotes = { viewModel.loadCompleteShowNotes(it, force = true) },
+          onSetFollowingSort = { viewModel.setFollowingSort(it) },
+          onToggleShowAutoDownload = { id, enabled -> viewModel.toggleShowAutoDownload(id, enabled) },
+          onCheckFollowedShows = { id, queueLatest -> viewModel.checkFollowedForNewEpisodes(id, queueLatest) },
+          onUnfollowShow = { viewModel.unfollowShow(it) },
+          onOpenFollowedShow = { viewModel.openFollowedShow(it) },
+          onCloseFollowedShow = { viewModel.closeFollowedShow() },
+          onIngestFeedEpisode = { ep, title, art, mode -> viewModel.ingestFeedEpisode(ep, title, art, mode) },
         )
       }
     }

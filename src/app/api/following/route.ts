@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
       artworkUrl?: string;
       description?: string;
       autoTranscribe?: boolean;
+      autoDownload?: boolean;
       queueLatestNow?: boolean;
     };
 
@@ -59,7 +60,10 @@ export async function POST(request: NextRequest) {
       author: body.author?.trim(),
       artworkUrl: body.artworkUrl || parsed.artworkUrl,
       description: body.description || parsed.description,
-      autoTranscribe: body.autoTranscribe !== false,
+      autoTranscribe:
+        typeof body.autoDownload === "boolean"
+          ? body.autoDownload
+          : body.autoTranscribe !== false,
       seenGuids: parsed.episodes.map((e) => e.guid),
       lastCheckedAt: now,
       latestEpisodeTitle: latest?.title,
@@ -94,7 +98,11 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const body = (await request.json()) as { id?: string; autoTranscribe?: boolean };
+    const body = (await request.json()) as {
+      id?: string;
+      autoTranscribe?: boolean;
+      autoDownload?: boolean;
+    };
     if (!body.id) {
       return NextResponse.json({ error: "`id` is required." }, { status: 400 });
     }
@@ -102,9 +110,13 @@ export async function PATCH(request: NextRequest) {
     if (!existing) {
       return NextResponse.json({ error: "Followed podcast not found." }, { status: 404 });
     }
+    const nextAuto =
+      typeof body.autoDownload === "boolean"
+        ? body.autoDownload
+        : Boolean(body.autoTranscribe);
     const updated = await saveFollowedPodcast(email, {
       ...existing,
-      autoTranscribe: Boolean(body.autoTranscribe),
+      autoTranscribe: nextAuto,
     });
     return NextResponse.json({ podcast: updated });
   } catch (err) {

@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
@@ -35,8 +36,10 @@ import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Headphones
@@ -115,9 +118,11 @@ import com.depthcasts.app.R
 import com.depthcasts.app.model.AppTab
 import com.depthcasts.app.model.EpisodeBookmark
 import com.depthcasts.app.model.EpisodeRecord
+import com.depthcasts.app.model.FollowedPodcast
 import com.depthcasts.app.model.ListeningSummaryResponse
 import com.depthcasts.app.model.PlayerLayoutMode
 import com.depthcasts.app.model.QueueDateSort
+import com.depthcasts.app.model.RssFeedEpisode
 import com.depthcasts.app.model.TranscriptSegment
 import com.depthcasts.app.model.formatEpisodePubDate
 import com.depthcasts.app.model.formatTimeMs
@@ -172,6 +177,13 @@ fun DepthcastsRootScreen(
   onOpenShowNotes: (EpisodeRecord) -> Unit = {},
   onCloseShowNotes: () -> Unit = {},
   onRefreshShowNotes: (EpisodeRecord) -> Unit = {},
+  onSetFollowingSort: (QueueDateSort) -> Unit = {},
+  onToggleShowAutoDownload: (String, Boolean) -> Unit = { _, _ -> },
+  onCheckFollowedShows: (String?, Boolean) -> Unit = { _, _ -> },
+  onUnfollowShow: (String) -> Unit = {},
+  onOpenFollowedShow: (FollowedPodcast) -> Unit = {},
+  onCloseFollowedShow: () -> Unit = {},
+  onIngestFeedEpisode: (RssFeedEpisode, String, String?, String) -> Unit = { _, _, _, _ -> },
 ) {
   if (state.currentUser == null) {
     SignInScreen(
@@ -377,8 +389,8 @@ fun DepthcastsRootScreen(
           modifier = Modifier.weight(1f),
         )
 
-        AppTab.Search, AppTab.Following -> LibraryListContent(
-          title = if (state.activeTab == AppTab.Search) "Discover & Search" else "Followed Shows",
+        AppTab.Search -> LibraryListContent(
+          title = "Discover & Search",
           episodes = state.episodes,
           selectedEpisodeId = state.selectedEpisode?.id,
           transcribingEpisodeId = state.transcribingEpisodeId,
@@ -389,6 +401,58 @@ fun DepthcastsRootScreen(
           onOpenShowNotes = onOpenShowNotes,
           modifier = Modifier.weight(1f),
         )
+
+        AppTab.Following -> if (state.selectedFollowedShow != null) {
+          FollowedShowDetailContent(
+            show = state.selectedFollowedShow,
+            episodes = state.selectedShowEpisodes,
+            isLoading = state.isLoadingShowEpisodes,
+            ingestingGuid = state.ingestingFeedEpisodeGuid,
+            onBack = onCloseFollowedShow,
+            onToggleAutoDownload = { enabled ->
+              onToggleShowAutoDownload(state.selectedFollowedShow.id, enabled)
+            },
+            onUnfollow = { onUnfollowShow(state.selectedFollowedShow.id) },
+            onActOnEpisode = { ep, mode ->
+              onIngestFeedEpisode(
+                ep,
+                state.selectedFollowedShow.podcastTitle,
+                state.selectedFollowedShow.artworkUrl,
+                mode,
+              )
+            },
+            onOpenEpisodeNotes = { ep ->
+              onOpenShowNotes(
+                EpisodeRecord(
+                  id = ep.guid,
+                  guid = ep.guid,
+                  title = ep.title,
+                  podcastTitle = state.selectedFollowedShow.podcastTitle,
+                  description = ep.description,
+                  pubDate = ep.pubDate,
+                  durationSec = ep.durationSec,
+                  artworkUrl = ep.artworkUrl ?: state.selectedFollowedShow.artworkUrl,
+                  audioUrl = ep.audioUrl,
+                ),
+              )
+            },
+            modifier = Modifier.weight(1f),
+          )
+        } else {
+          FollowingShowsContent(
+            shows = state.followedPodcasts,
+            sort = state.followingSort,
+            isLoading = state.isLoadingEpisodes,
+            isChecking = state.isCheckingFollowed,
+            statusMessage = state.followingStatusMessage,
+            onSetSort = onSetFollowingSort,
+            onCheckAll = { onCheckFollowedShows(null, false) },
+            onQueueLatest = { show -> onCheckFollowedShows(show.id, true) },
+            onToggleAutoDownload = onToggleShowAutoDownload,
+            onOpenShow = onOpenFollowedShow,
+            modifier = Modifier.weight(1f),
+          )
+        }
 
         AppTab.Settings -> SettingsTabContent(
           state = state,
@@ -2002,6 +2066,570 @@ private fun ListeningSummaryDialog(
       }
     },
   )
+}
+
+@Composable
+private fun FollowingShowsContent(
+  shows: List<FollowedPodcast>,
+  sort: QueueDateSort,
+  isLoading: Boolean,
+  isChecking: Boolean,
+  statusMessage: String?,
+  onSetSort: (QueueDateSort) -> Unit,
+  onCheckAll: () -> Unit,
+  onQueueLatest: (FollowedPodcast) -> Unit,
+  onToggleAutoDownload: (String, Boolean) -> Unit,
+  onOpenShow: (FollowedPodcast) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "Following (${shows.size})",
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Bold,
+        color = TextPrimary,
+      )
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (shows.size > 1) {
+          Surface(
+            onClick = { onSetSort(QueueDateSort.NewestFirst) },
+            color = if (sort == QueueDateSort.NewestFirst) AccentIndigo.copy(alpha = 0.25f) else ObsidianSurface,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(
+              1.dp,
+              if (sort == QueueDateSort.NewestFirst) AccentIndigo.copy(alpha = 0.5f) else ObsidianBorder,
+            ),
+          ) {
+            Text(
+              text = "Newest",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = if (sort == QueueDateSort.NewestFirst) AccentCyan else TextSecondary,
+              modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            )
+          }
+          Surface(
+            onClick = { onSetSort(QueueDateSort.OldestFirst) },
+            color = if (sort == QueueDateSort.OldestFirst) AccentIndigo.copy(alpha = 0.25f) else ObsidianSurface,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(
+              1.dp,
+              if (sort == QueueDateSort.OldestFirst) AccentIndigo.copy(alpha = 0.5f) else ObsidianBorder,
+            ),
+          ) {
+            Text(
+              text = "Oldest",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = if (sort == QueueDateSort.OldestFirst) AccentCyan else TextSecondary,
+              modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            )
+          }
+        }
+        Surface(
+          onClick = { if (!isChecking) onCheckAll() },
+          color = ObsidianSurface,
+          shape = RoundedCornerShape(10.dp),
+          border = BorderStroke(1.dp, ObsidianBorder),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            if (isChecking) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(12.dp),
+                strokeWidth = 2.dp,
+                color = AccentCyan,
+              )
+            } else {
+              Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = "Check for new episodes",
+                tint = AccentCyan,
+                modifier = Modifier.size(13.dp),
+              )
+            }
+            Spacer(Modifier.width(4.dp))
+            Text(
+              text = "Check",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = TextPrimary,
+            )
+          }
+        }
+      }
+    }
+
+    Text(
+      text = "Ordered by most recent episode · Auto-downloaded episodes are added to Up Next",
+      fontSize = 11.sp,
+      color = TextSecondary,
+      modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+    )
+
+    if (!statusMessage.isNullOrBlank()) {
+      Surface(
+        color = AccentCyan.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, AccentCyan.copy(alpha = 0.35f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = 10.dp),
+      ) {
+        Text(
+          text = statusMessage,
+          fontSize = 11.sp,
+          color = AccentCyan,
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+      }
+    }
+
+    if (isLoading && shows.isEmpty()) {
+      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = AccentCyan)
+      }
+    } else if (shows.isEmpty()) {
+      Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text = "No followed shows yet. Follow podcasts in Depthcasts to see them here ordered by their newest episode.",
+          fontSize = 12.sp,
+          color = TextSecondary,
+          modifier = Modifier.padding(16.dp),
+        )
+      }
+    } else {
+      LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 16.dp),
+      ) {
+        itemsIndexed(shows, key = { _, s -> s.id }) { _, show ->
+          val latestDate = formatEpisodePubDate(show.latestPubDate)
+          Surface(
+            onClick = { onOpenShow(show) },
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ObsidianBorder),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(
+                  model = show.artworkUrl,
+                  contentDescription = show.podcastTitle,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ObsidianBg),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = show.podcastTitle,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  if (latestDate != null) {
+                    Spacer(Modifier.height(3.dp))
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.CalendarToday,
+                        contentDescription = "Most recent episode date",
+                        tint = AccentCyan,
+                        modifier = Modifier.size(11.dp),
+                      )
+                      Text(
+                        text = "Latest: $latestDate",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AccentCyan,
+                        maxLines = 1,
+                      )
+                    }
+                  }
+                  if (!show.latestEpisodeTitle.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                      text = show.latestEpisodeTitle,
+                      fontSize = 11.sp,
+                      color = TextSecondary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
+
+              Spacer(Modifier.height(8.dp))
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = if (show.autoTranscribe) AccentCyan else TextMuted,
+                    modifier = Modifier.size(15.dp),
+                  )
+                  Column {
+                    Text(
+                      text = "Auto-download new episodes",
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.SemiBold,
+                      color = TextPrimary,
+                    )
+                    Text(
+                      text = "Automatically adds to Up Next",
+                      fontSize = 10.sp,
+                      color = TextMuted,
+                    )
+                  }
+                }
+                Switch(
+                  checked = show.autoTranscribe,
+                  onCheckedChange = { enabled -> onToggleAutoDownload(show.id, enabled) },
+                  colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = AccentIndigo,
+                    uncheckedThumbColor = TextSecondary,
+                    uncheckedTrackColor = ObsidianCard,
+                  ),
+                )
+              }
+
+              Spacer(Modifier.height(4.dp))
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Surface(
+                  onClick = { onOpenShow(show) },
+                  color = ObsidianBg,
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                  Text(
+                    text = "Episodes",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  )
+                }
+                Surface(
+                  onClick = { onQueueLatest(show) },
+                  color = AccentIndigo.copy(alpha = 0.2f),
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, AccentIndigo.copy(alpha = 0.45f)),
+                ) {
+                  Text(
+                    text = "+ Queue Latest",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AccentCyan,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FollowedShowDetailContent(
+  show: FollowedPodcast,
+  episodes: List<RssFeedEpisode>,
+  isLoading: Boolean,
+  ingestingGuid: String?,
+  onBack: () -> Unit,
+  onToggleAutoDownload: (Boolean) -> Unit,
+  onUnfollow: () -> Unit,
+  onActOnEpisode: (RssFeedEpisode, String) -> Unit,
+  onOpenEpisodeNotes: (RssFeedEpisode) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 6.dp, bottom = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Surface(
+        onClick = onBack,
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ObsidianBorder),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = "Back to Following",
+            tint = TextPrimary,
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(Modifier.width(5.dp))
+          Text("Following", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextPrimary)
+        }
+      }
+
+      Surface(
+        onClick = onUnfollow,
+        color = AccentRose.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, AccentRose.copy(alpha = 0.4f)),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.DeleteOutline,
+            contentDescription = "Unfollow",
+            tint = AccentRose,
+            modifier = Modifier.size(15.dp),
+          )
+          Spacer(Modifier.width(4.dp))
+          Text("Unfollow", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentRose)
+        }
+      }
+    }
+
+    // Show Hero & Show-level Auto-Download Toggle
+    Surface(
+      color = ObsidianSurface,
+      shape = RoundedCornerShape(18.dp),
+      border = BorderStroke(1.dp, ObsidianBorder),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(bottom = 10.dp),
+    ) {
+      Column(modifier = Modifier.padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          AsyncImage(
+            model = show.artworkUrl,
+            contentDescription = show.podcastTitle,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+              .size(60.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(ObsidianBg),
+          )
+          Spacer(Modifier.width(12.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = show.podcastTitle,
+              fontSize = 16.sp,
+              fontWeight = FontWeight.Bold,
+              color = TextPrimary,
+            )
+            if (!show.author.isNullOrBlank()) {
+              Text(
+                text = show.author,
+                fontSize = 12.sp,
+                color = AccentCyan,
+              )
+            }
+            Text(
+              text = if (isLoading) "Loading episodes…" else "${episodes.size} episodes (newest first)",
+              fontSize = 11.sp,
+              color = TextSecondary,
+            )
+          }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Auto-download new episodes",
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = TextPrimary,
+            )
+            Text(
+              text = "Automatically downloads & adds new episodes to Up Next",
+              fontSize = 10.sp,
+              color = TextSecondary,
+            )
+          }
+          Switch(
+            checked = show.autoTranscribe,
+            onCheckedChange = onToggleAutoDownload,
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = Color.White,
+              checkedTrackColor = AccentIndigo,
+              uncheckedThumbColor = TextSecondary,
+              uncheckedTrackColor = ObsidianCard,
+            ),
+          )
+        }
+      }
+    }
+
+    if (isLoading) {
+      Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = AccentCyan)
+      }
+    } else {
+      LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 16.dp),
+      ) {
+        itemsIndexed(episodes, key = { idx, ep -> "${ep.guid}_$idx" }) { _, ep ->
+          val key = ep.guid.ifBlank { ep.audioUrl }
+          val busy = ingestingGuid == key
+          val pubLabel = formatEpisodePubDate(ep.pubDate)
+          val durLabel = ep.durationSec?.takeIf { it > 0 }?.let {
+            formatTimeMs((it * 1000.0).toLong())
+          }
+
+          Surface(
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, ObsidianBorder),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+              Text(
+                text = ep.title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+              )
+              if (pubLabel != null || durLabel != null) {
+                Spacer(Modifier.height(3.dp))
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                  if (pubLabel != null) {
+                    Icon(
+                      imageVector = Icons.Rounded.CalendarToday,
+                      contentDescription = "Published date",
+                      tint = TextMuted,
+                      modifier = Modifier.size(11.dp),
+                    )
+                    Text(pubLabel, fontSize = 11.sp, color = TextMuted)
+                  }
+                  if (durLabel != null) {
+                    Text(
+                      text = if (pubLabel != null) "· $durLabel" else durLabel,
+                      fontSize = 11.sp,
+                      color = TextMuted,
+                    )
+                  }
+                }
+              }
+              Spacer(Modifier.height(8.dp))
+              Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Surface(
+                  onClick = { if (!busy) onActOnEpisode(ep, "play") },
+                  color = AccentIndigo,
+                  shape = RoundedCornerShape(10.dp),
+                ) {
+                  Text(
+                    text = if (busy) "Loading…" else "Play",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  )
+                }
+                Surface(
+                  onClick = { if (!busy) onActOnEpisode(ep, "next") },
+                  color = ObsidianBg,
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                  Text(
+                    text = "Play Next",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AccentCyan,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                  )
+                }
+                Surface(
+                  onClick = { if (!busy) onActOnEpisode(ep, "last") },
+                  color = ObsidianBg,
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                  Text(
+                    text = "Play Last",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                  )
+                }
+                Surface(
+                  onClick = { onOpenEpisodeNotes(ep) },
+                  color = ObsidianBg,
+                  shape = RoundedCornerShape(10.dp),
+                  border = BorderStroke(1.dp, ObsidianBorder),
+                ) {
+                  Text(
+                    text = "Notes",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 @Composable

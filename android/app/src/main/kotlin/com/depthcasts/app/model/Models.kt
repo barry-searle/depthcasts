@@ -199,6 +199,122 @@ data class ShowNotesResponse(
   val durationSec: Double? = null,
 )
 
+@Serializable
+data class FollowedPodcast(
+  val id: String,
+  val feedUrl: String,
+  val podcastTitle: String,
+  val author: String? = null,
+  val artworkUrl: String? = null,
+  val description: String? = null,
+  val autoTranscribe: Boolean = true,
+  val lastCheckedAt: String? = null,
+  val latestEpisodeTitle: String? = null,
+  val latestPubDate: String? = null,
+  val followedAt: String = "",
+)
+
+@Serializable
+data class FollowedPodcastsResponse(
+  val podcasts: List<FollowedPodcast> = emptyList(),
+)
+
+@Serializable
+data class UpdateFollowingRequest(
+  val id: String,
+  val autoTranscribe: Boolean,
+  val autoDownload: Boolean,
+)
+
+@Serializable
+data class UpdateFollowingResponse(
+  val podcast: FollowedPodcast? = null,
+)
+
+@Serializable
+data class CheckFollowingRequest(
+  val id: String? = null,
+  val queueLatestIfNoneNew: Boolean = false,
+)
+
+@Serializable
+data class CheckFollowingResponse(
+  val checkedCount: Int = 0,
+  val newEpisodes: List<EpisodeRecord> = emptyList(),
+  val podcasts: List<FollowedPodcast> = emptyList(),
+)
+
+@Serializable
+data class RssFeedEpisode(
+  val guid: String,
+  val title: String,
+  val description: String? = null,
+  val pubDate: String? = null,
+  val durationSec: Double? = null,
+  val artworkUrl: String? = null,
+  val audioUrl: String = "",
+  val transcriptUrl: String? = null,
+  val transcriptType: String? = null,
+)
+
+@Serializable
+data class RssFeedResponse(
+  val podcastTitle: String = "",
+  val podcastDescription: String? = null,
+  val artworkUrl: String? = null,
+  val feedUrl: String = "",
+  val episodes: List<RssFeedEpisode> = emptyList(),
+)
+
+@Serializable
+data class IngestEpisodeRequest(
+  val guid: String,
+  val audioUrl: String,
+  val transcriptUrl: String? = null,
+  val transcriptType: String? = null,
+  val title: String,
+  val podcastTitle: String,
+  val description: String? = null,
+  val pubDate: String? = null,
+  val durationSec: Double? = null,
+  val artworkUrl: String? = null,
+)
+
+@Serializable
+data class IngestEpisodeResponse(
+  val episode: EpisodeRecord? = null,
+)
+
+fun sortFollowedPodcastsByLatestDate(
+  shows: List<FollowedPodcast>,
+  sort: QueueDateSort = QueueDateSort.NewestFirst,
+): List<FollowedPodcast> {
+  // Ensure each followed show appears exactly once (deduplicated by normalized feedUrl)
+  val unique = LinkedHashMap<String, FollowedPodcast>()
+  for (show in shows) {
+    val key = show.feedUrl.trim().lowercase().ifEmpty { show.id }
+    if (!unique.containsKey(key)) unique[key] = show
+  }
+  return unique.values
+    .mapIndexed { idx, show ->
+      Triple(show, idx, parsePubDateEpochMs(show.latestPubDate ?: show.followedAt))
+    }
+    .sortedWith { a, b ->
+      val ta = a.third
+      val tb = b.third
+      when {
+        ta != null && tb != null -> {
+          val cmp = if (sort == QueueDateSort.NewestFirst) tb.compareTo(ta) else ta.compareTo(tb)
+          if (cmp != 0) cmp else a.second.compareTo(b.second)
+        }
+        ta != null -> -1
+        tb != null -> 1
+        else -> a.second.compareTo(b.second)
+      }
+    }
+    .map { it.first }
+}
+
 enum class PlayerLayoutMode(val label: String) {
   Artwork("Artwork"),
   Transcript("Transcript"),

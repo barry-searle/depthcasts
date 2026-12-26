@@ -16,11 +16,17 @@ import {
   LayoutGrid,
   List,
   Search,
+  Calendar,
+  Download,
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
 } from "lucide-react";
 import type { FollowedPodcast } from "@/lib/following-store";
+import { formatEpisodePubDate, sortQueueByPubDate } from "@/lib/rss-utils";
 import { EpisodeRecord } from "@/lib/types";
 
-type SmartFilter = "all" | "auto_transcribe" | "recent";
+type SmartFilter = "all" | "auto_download";
+type ShowDateSort = "newest" | "oldest";
 
 interface FollowingViewProps {
   followedPodcasts: FollowedPodcast[];
@@ -68,8 +74,9 @@ export function FollowingView({
   const [checkingId, setCheckingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("list");
   const [smartFilter, setSmartFilter] = useState<SmartFilter>("all");
+  const [sortOrder, setSortOrder] = useState<ShowDateSort>("newest");
   const [filterText, setFilterText] = useState("");
   const [showAddRss, setShowAddRss] = useState(false);
 
@@ -140,22 +147,27 @@ export function FollowingView({
 
   const visiblePodcasts = useMemo(() => {
     const q = filterText.trim().toLowerCase();
-    const list = followedPodcasts.filter((show) => {
-      if (smartFilter === "auto_transcribe" && !show.autoTranscribe) return false;
+    // Deduplicate by feedUrl so each followed show appears exactly once
+    const uniqueByFeed = new Map<string, FollowedPodcast>();
+    for (const show of followedPodcasts) {
+      const key = (show.feedUrl || show.id).trim().toLowerCase();
+      if (!uniqueByFeed.has(key)) uniqueByFeed.set(key, show);
+    }
+
+    const list = Array.from(uniqueByFeed.values()).filter((show) => {
+      if (smartFilter === "auto_download" && !show.autoTranscribe) return false;
       if (!q) return true;
       return `${show.podcastTitle} ${show.author || ""} ${show.latestEpisodeTitle || ""}`
         .toLowerCase()
         .includes(q);
     });
-    if (smartFilter === "recent") {
-      return [...list].sort((a, b) => {
-        const ta = Date.parse(a.latestPubDate || a.lastCheckedAt || a.followedAt || "") || 0;
-        const tb = Date.parse(b.latestPubDate || b.lastCheckedAt || b.followedAt || "") || 0;
-        return tb - ta;
-      });
-    }
-    return list;
-  }, [filterText, followedPodcasts, smartFilter]);
+
+    return sortQueueByPubDate(
+      list,
+      (show) => show.latestPubDate || show.followedAt,
+      sortOrder
+    );
+  }, [filterText, followedPodcasts, smartFilter, sortOrder]);
 
   return (
     <div className="space-y-5 pb-40">
@@ -218,14 +230,13 @@ export function FollowingView({
           </div>
         </div>
 
-        {/* Smart Filter Bar */}
+        {/* Smart Filter & Chronological Sort Bar */}
         <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
                 { id: "all", label: "All Shows" },
-                { id: "recent", label: "Recently Updated" },
-                { id: "auto_transcribe", label: "Auto-Transcribe" },
+                { id: "auto_download", label: "Auto-Download On" },
               ] as Array<{ id: SmartFilter; label: string }>
             ).map((f) => (
               <button
@@ -241,6 +252,35 @@ export function FollowingView({
                 {f.label}
               </button>
             ))}
+
+            <div className="ml-1 inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setSortOrder("newest")}
+                title="Sort shows by most recent episode (newest first)"
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                  sortOrder === "newest"
+                    ? "border border-indigo-400/50 bg-indigo-500/20 text-indigo-200"
+                    : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                }`}
+              >
+                <ArrowDownWideNarrow className="h-3 w-3" />
+                Newest
+              </button>
+              <button
+                type="button"
+                onClick={() => setSortOrder("oldest")}
+                title="Sort shows by most recent episode (oldest first)"
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                  sortOrder === "oldest"
+                    ? "border border-indigo-400/50 bg-indigo-500/20 text-indigo-200"
+                    : "border border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                }`}
+              >
+                <ArrowUpNarrowWide className="h-3 w-3" />
+                Oldest
+              </button>
+            </div>
           </div>
 
           {followedPodcasts.length > 0 && (
@@ -421,11 +461,33 @@ export function FollowingView({
                 <h3 className="mt-2 truncate text-xs font-bold text-white group-hover:text-indigo-200">
                   {show.podcastTitle}
                 </h3>
+                {formatEpisodePubDate(show.latestPubDate) && (
+                  <p className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-indigo-300">
+                    <Calendar className="h-2.5 w-2.5 shrink-0" />
+                    Latest: {formatEpisodePubDate(show.latestPubDate)}
+                  </p>
+                )}
                 {show.latestEpisodeTitle && (
                   <p className="mt-0.5 truncate text-[10px] text-slate-400">
                     {show.latestEpisodeTitle}
                   </p>
                 )}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onToggleAutoTranscribe(show.id, !show.autoTranscribe);
+                  }}
+                  title="Auto-download new episodes and add them to Up Next"
+                  className={`mt-2 inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold transition ${
+                    show.autoTranscribe
+                      ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                      : "border-white/10 bg-white/5 text-slate-400 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <Download className="h-3 w-3" />
+                  {show.autoTranscribe ? "Auto-download On" : "Auto-download Off"}
+                </button>
               </div>
             );
           })}
@@ -463,15 +525,21 @@ export function FollowingView({
                   )}
 
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <h3 className="truncate text-sm font-bold text-white group-hover:text-indigo-200">
                         {show.podcastTitle}
                       </h3>
+                      {formatEpisodePubDate(show.latestPubDate) && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-200">
+                          <Calendar className="h-2.5 w-2.5" />
+                          Latest: {formatEpisodePubDate(show.latestPubDate)}
+                        </span>
+                      )}
                       <ChevronRight className="h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-indigo-300" />
                     </div>
                     {show.latestEpisodeTitle && (
                       <p className="mt-0.5 truncate text-xs text-slate-300">
-                        Latest: {show.latestEpisodeTitle}
+                        {show.latestEpisodeTitle}
                       </p>
                     )}
                     <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
@@ -485,8 +553,8 @@ export function FollowingView({
                           onChange={(e) => onToggleAutoTranscribe(show.id, e.target.checked)}
                           className="accent-indigo-500"
                         />
-                        <Sparkles className="h-3 w-3 text-amber-400" />
-                        Auto-transcribe new episodes
+                        <Download className="h-3 w-3 text-emerald-400" />
+                        Auto-download new episodes → Up Next
                       </label>
                       {show.lastCheckedAt && (
                         <span>
