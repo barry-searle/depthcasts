@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
           onRefreshEpisodes = { viewModel.refreshEpisodes() },
           onSelectEpisode = { viewModel.selectEpisode(it) },
           onReorderNextUp = { from, to -> viewModel.reorderNextUp(from, to) },
+          onSortNextUpByDate = { sort -> viewModel.sortNextUpByDate(sort) },
           onPlayNext = { viewModel.playNext(it) },
           onPlayLast = { viewModel.playLast(it) },
           onRemoveFromQueue = { viewModel.removeFromQueue(it) },

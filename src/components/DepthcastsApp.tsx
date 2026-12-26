@@ -33,6 +33,7 @@ import type { SentimentMatch } from "@/app/api/sentiment/route";
 import type { InsightHighlight } from "@/app/api/highlights/route";
 import type { FollowedPodcast } from "@/lib/following-store";
 import { formatDurationSec, formatTimeMs } from "@/lib/time";
+import { sortQueueByPubDate } from "@/lib/rss-utils";
 import { useCast } from "@/lib/use-cast";
 import {
   loadTranscriptAutoScroll,
@@ -1200,6 +1201,23 @@ export function DepthcastsApp({
       return next;
     });
   }, [buildNextUpSyncPayload, syncPlaybackToCloud]);
+
+  const handleSortQueueByDate = useCallback(
+    (direction: "newest" | "oldest") => {
+      setQueue((prev) => {
+        if (prev.length < 2) return prev;
+        const byId = new Map(episodesRef.current.map((e) => [e.id, e]));
+        const sorted = sortQueueByPubDate(
+          prev,
+          (item) => byId.get(item.episodeId)?.pubDate,
+          direction
+        );
+        syncPlaybackToCloud(buildNextUpSyncPayload(sorted), true);
+        return sorted;
+      });
+    },
+    [buildNextUpSyncPayload, syncPlaybackToCloud]
+  );
 
   const handleMarkAsPlayed = useCallback(() => {
     const epId = activeEpisode.id;
@@ -2634,6 +2652,7 @@ export function DepthcastsApp({
             onAddToQueue={handleAddToQueue}
             onRemoveFromQueue={handleRemoveFromQueue}
             onReorderQueue={handleReorderQueue}
+            onSortQueueByDate={handleSortQueueByDate}
             onDeleteFromLibrary={handleDeleteFromLibrary}
             onClearQueue={handleClearQueue}
             onRetryQueueItem={handleRetryQueueItem}
@@ -2943,6 +2962,7 @@ export function DepthcastsApp({
         queue={queue}
         onPlayEpisode={(ep) => handleSelectEpisode(ep)}
         onReorderQueue={handleReorderQueue}
+        onSortQueueByDate={handleSortQueueByDate}
         onRemoveFromQueue={handleRemoveFromQueue}
         onOpenFullQueue={() => setActiveTab("next-up")}
       />

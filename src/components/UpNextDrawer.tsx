@@ -3,7 +3,10 @@
 import React, { useEffect } from "react";
 import {
   ArrowDownToLine,
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
   ArrowUpToLine,
+  Calendar,
   ChevronDown,
   ChevronUp,
   ListMusic,
@@ -12,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { EpisodeRecord } from "@/lib/types";
+import { formatEpisodePubDate } from "@/lib/rss-utils";
 import type { QueueItem } from "./NextUpView";
 import {
   TranscriptStatusBadge,
@@ -26,6 +30,7 @@ interface UpNextDrawerProps {
   queue: QueueItem[];
   onPlayEpisode: (ep: EpisodeRecord) => void;
   onReorderQueue: (fromIndex: number, toIndex: number) => void;
+  onSortQueueByDate?: (direction: "newest" | "oldest") => void;
   onRemoveFromQueue: (episodeId: string) => void;
   onOpenFullQueue: () => void;
 }
@@ -41,6 +46,7 @@ export function UpNextDrawer({
   queue,
   onPlayEpisode,
   onReorderQueue,
+  onSortQueueByDate,
   onRemoveFromQueue,
   onOpenFullQueue,
 }: UpNextDrawerProps) {
@@ -71,7 +77,29 @@ export function UpNextDrawer({
             <ListMusic className="h-4 w-4 text-indigo-300" />
             <h2 className="text-sm font-bold text-white">Up Next ({queue.length})</h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            {queue.length > 1 && onSortQueueByDate && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSortQueueByDate("newest")}
+                  title="Sort queue newest first"
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2 py-1 text-[10px] font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
+                >
+                  <ArrowDownWideNarrow className="h-3 w-3" />
+                  Newest
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSortQueueByDate("oldest")}
+                  title="Sort queue oldest first"
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-semibold text-slate-200 transition hover:bg-white/10"
+                >
+                  <ArrowUpNarrowWide className="h-3 w-3" />
+                  Oldest
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -144,6 +172,12 @@ export function UpNextDrawer({
                     <p className="truncate text-xs font-semibold text-white">{ep.title}</p>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                       <span className="truncate text-[10px] text-slate-400">{ep.podcastTitle}</span>
+                      {formatEpisodePubDate(ep.pubDate) && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] text-slate-400">
+                          <Calendar className="h-2.5 w-2.5 text-slate-500" />
+                          {formatEpisodePubDate(ep.pubDate)}
+                        </span>
+                      )}
                       <TranscriptStatusBadge
                         state={badgeState}
                         progressPct={item.progressPct}

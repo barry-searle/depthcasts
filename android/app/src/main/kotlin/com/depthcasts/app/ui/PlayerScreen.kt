@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -116,7 +117,9 @@ import com.depthcasts.app.model.EpisodeBookmark
 import com.depthcasts.app.model.EpisodeRecord
 import com.depthcasts.app.model.ListeningSummaryResponse
 import com.depthcasts.app.model.PlayerLayoutMode
+import com.depthcasts.app.model.QueueDateSort
 import com.depthcasts.app.model.TranscriptSegment
+import com.depthcasts.app.model.formatEpisodePubDate
 import com.depthcasts.app.model.formatTimeMs
 import com.depthcasts.app.ui.theme.AccentAmber
 import com.depthcasts.app.ui.theme.AccentCyan
@@ -139,6 +142,7 @@ fun DepthcastsRootScreen(
   onRefreshEpisodes: () -> Unit,
   onSelectEpisode: (EpisodeRecord) -> Unit,
   onReorderNextUp: (Int, Int) -> Unit,
+  onSortNextUpByDate: (QueueDateSort) -> Unit = {},
   onPlayNext: (EpisodeRecord) -> Unit = {},
   onPlayLast: (EpisodeRecord) -> Unit = {},
   onRemoveFromQueue: (String) -> Unit = {},
@@ -363,6 +367,7 @@ fun DepthcastsRootScreen(
           isLoading = state.isLoadingEpisodes,
           onSelectEpisode = onSelectEpisode,
           onReorder = onReorderNextUp,
+          onSortByDate = onSortNextUpByDate,
           onPlayNext = onPlayNext,
           onPlayLast = onPlayLast,
           onRemoveFromQueue = onRemoveFromQueue,
@@ -1418,6 +1423,7 @@ private fun ReorderableNextUpList(
   isLoading: Boolean,
   onSelectEpisode: (EpisodeRecord) -> Unit,
   onReorder: (Int, Int) -> Unit,
+  onSortByDate: (QueueDateSort) -> Unit = {},
   onPlayNext: (EpisodeRecord) -> Unit = {},
   onPlayLast: (EpisodeRecord) -> Unit = {},
   onRemoveFromQueue: (String) -> Unit = {},
@@ -1435,18 +1441,57 @@ private fun ReorderableNextUpList(
   }
 
   Column(modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 8.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "Up Next (${episodes.size})",
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Bold,
+        color = TextPrimary,
+      )
+      if (episodes.size > 1) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Surface(
+            onClick = { onSortByDate(QueueDateSort.NewestFirst) },
+            color = AccentIndigo.copy(alpha = 0.22f),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, AccentIndigo.copy(alpha = 0.45f)),
+          ) {
+            Text(
+              text = "Newest",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = AccentCyan,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+          }
+          Surface(
+            onClick = { onSortByDate(QueueDateSort.OldestFirst) },
+            color = ObsidianSurface,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, ObsidianBorder),
+          ) {
+            Text(
+              text = "Oldest",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = TextSecondary,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+          }
+        }
+      }
+    }
     Text(
-      text = "Up Next (${episodes.size})",
-      fontSize = 16.sp,
-      fontWeight = FontWeight.Bold,
-      color = TextPrimary,
-      modifier = Modifier.padding(top = 8.dp),
-    )
-    Text(
-      text = "Drag handles or use Play Next / Play Last · Auto-removes when finished",
+      text = "Drag handles, sort by date, or use Play Next / Play Last · Auto-removes when finished",
       fontSize = 11.sp,
       color = TextSecondary,
-      modifier = Modifier.padding(bottom = 10.dp),
+      modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
     )
 
     if (isLoading && episodes.isEmpty()) {
@@ -1591,6 +1636,40 @@ private fun ReorderableNextUpList(
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
+                  }
+                  val pubLabel = formatEpisodePubDate(ep.pubDate)
+                  val durLabel = ep.durationSec?.takeIf { it > 0 }?.let {
+                    formatTimeMs((it * 1000.0).toLong())
+                  }
+                  if (pubLabel != null || durLabel != null) {
+                    Spacer(Modifier.height(3.dp))
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                      if (pubLabel != null) {
+                        Icon(
+                          imageVector = Icons.Rounded.CalendarToday,
+                          contentDescription = "Published date",
+                          tint = TextMuted,
+                          modifier = Modifier.size(11.dp),
+                        )
+                        Text(
+                          text = pubLabel,
+                          fontSize = 11.sp,
+                          color = TextMuted,
+                          maxLines = 1,
+                        )
+                      }
+                      if (durLabel != null) {
+                        Text(
+                          text = if (pubLabel != null) "· $durLabel" else durLabel,
+                          fontSize = 11.sp,
+                          color = TextMuted,
+                          maxLines = 1,
+                        )
+                      }
+                    }
                   }
                 }
               }
@@ -2000,6 +2079,27 @@ private fun LibraryListContent(
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis,
                     )
+                  }
+                  val libPubLabel = formatEpisodePubDate(ep.pubDate)
+                  if (libPubLabel != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.CalendarToday,
+                        contentDescription = "Published date",
+                        tint = TextMuted,
+                        modifier = Modifier.size(11.dp),
+                      )
+                      Text(
+                        text = libPubLabel,
+                        fontSize = 11.sp,
+                        color = TextMuted,
+                        maxLines = 1,
+                      )
+                    }
                   }
                 }
               }

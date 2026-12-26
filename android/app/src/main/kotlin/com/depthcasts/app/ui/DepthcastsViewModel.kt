@@ -29,8 +29,10 @@ import com.depthcasts.app.model.ListeningSummaryResponse
 import com.depthcasts.app.model.MobileUser
 import com.depthcasts.app.model.PlaybackUpdateRequest
 import com.depthcasts.app.model.PlayerLayoutMode
+import com.depthcasts.app.model.QueueDateSort
 import com.depthcasts.app.model.TranscriptSegment
 import com.depthcasts.app.model.UnpackMessage
+import com.depthcasts.app.model.sortEpisodesByPubDate
 import com.depthcasts.app.network.DepthcastsApiClient
 import com.depthcasts.app.network.UnauthorizedException
 import com.depthcasts.app.playback.PlaybackService
@@ -604,6 +606,20 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
       val moved = list.removeAt(fromIndex)
       list.add(toIndex, moved)
       state.copy(nextUpQueue = list)
+    }
+    syncUpcomingQueueToPlayer()
+    syncPlaybackToCloud(force = true, includeNextUpOrder = true)
+    processNextPendingTranscription()
+  }
+
+  /**
+   * Sorts the Next Up queue by episode publish date (newest or oldest first),
+   * immediately updating ExoPlayer's native playlist and syncing to Firestore.
+   */
+  fun sortNextUpByDate(sort: QueueDateSort) {
+    _uiState.update { state ->
+      if (state.nextUpQueue.size < 2) return@update state
+      state.copy(nextUpQueue = sortEpisodesByPubDate(state.nextUpQueue, sort))
     }
     syncUpcomingQueueToPlayer()
     syncPlaybackToCloud(force = true, includeNextUpOrder = true)

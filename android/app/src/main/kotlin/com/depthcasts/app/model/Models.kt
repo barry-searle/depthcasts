@@ -1,6 +1,13 @@
 package com.depthcasts.app.model
 
 import kotlinx.serialization.Serializable
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 @Serializable
 data class TranscriptSegment(
@@ -205,6 +212,68 @@ enum class AppTab(val label: String) {
   Search("Search"),
   Following("Following"),
   Settings("Settings"),
+}
+
+enum class QueueDateSort {
+  NewestFirst,
+  OldestFirst,
+}
+
+private val displayPubDateFormatter: DateTimeFormatter =
+  DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+
+private val fallbackRssDateFormatters: List<DateTimeFormatter> = listOf(
+  DateTimeFormatter.RFC_1123_DATE_TIME,
+  DateTimeFormatter.ofPattern("EEE, d MMM yyyy HH:mm:ss zzz", Locale.US),
+  DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss Z", Locale.US),
+  DateTimeFormatter.ofPattern("d MMM yyyy HH:mm:ss zzz", Locale.US),
+  DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US),
+)
+
+fun parsePubDateEpochMs(raw: String?): Long? {
+  val trimmed = raw?.trim().orEmpty()
+  if (trimmed.isEmpty()) return null
+  runCatching { Instant.parse(trimmed).toEpochMilli() }.getOrNull()?.let { return it }
+  runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+  runCatching { ZonedDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+  for (fmt in fallbackRssDateFormatters) {
+    runCatching { ZonedDateTime.parse(trimmed, fmt).toInstant().toEpochMilli() }.getOrNull()?.let { return it }
+  }
+  runCatching {
+    LocalDate.parse(trimmed.take(10)).atStartOfDay(ZoneId.of("UTC")).toInstant().toEpochMilli()
+  }.getOrNull()?.let { return it }
+  return null
+}
+
+fun formatEpisodePubDate(raw: String?): String? {
+  val trimmed = raw?.trim().orEmpty()
+  if (trimmed.isEmpty()) return null
+  val epochMs = parsePubDateEpochMs(trimmed) ?: return trimmed
+  return runCatching {
+    Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).format(displayPubDateFormatter)
+  }.getOrDefault(trimmed)
+}
+
+fun sortEpisodesByPubDate(
+  episodes: List<EpisodeRecord>,
+  sort: QueueDateSort,
+): List<EpisodeRecord> {
+  return episodes
+    .mapIndexed { idx, ep -> Triple(ep, idx, parsePubDateEpochMs(ep.pubDate)) }
+    .sortedWith { a, b ->
+      val ta = a.third
+      val tb = b.third
+      when {
+        ta != null && tb != null -> {
+          val cmp = if (sort == QueueDateSort.NewestFirst) tb.compareTo(ta) else ta.compareTo(tb)
+          if (cmp != 0) cmp else a.second.compareTo(b.second)
+        }
+        ta != null -> -1
+        tb != null -> 1
+        else -> a.second.compareTo(b.second)
+      }
+    }
+    .map { it.first }
 }
 
 fun formatTimeMs(ms: Long): String {

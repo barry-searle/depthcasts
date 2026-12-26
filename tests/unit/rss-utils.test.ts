@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   cleanShowNotes,
+  formatEpisodePubDate,
   pickFullestShowNotes,
   pickLongerDescription,
   sortEpisodesReverseChronological,
+  sortQueueByPubDate,
 } from "@/lib/rss-utils";
 
 describe("RSS show notes & reverse chronological ordering (Changelist 2.2)", () => {
@@ -47,5 +49,30 @@ describe("RSS show notes & reverse chronological ordering (Changelist 2.2)", () 
 
     const sorted = sortEpisodesReverseChronological(unsorted);
     expect(sorted.map((e) => e.title)).toEqual(["Newest", "Middle", "Oldest", "Undated"]);
+  });
+
+  it("formats published dates cleanly and sorts queue both newest-first and oldest-first", () => {
+    expect(formatEpisodePubDate("Fri, 18 Dec 2026 12:00:00 GMT")).toBe("Dec 18, 2026");
+    expect(formatEpisodePubDate(undefined)).toBeNull();
+
+    const queue = [
+      { id: "mid", pubDate: "Wed, 15 Oct 2025 09:00:00 GMT" },
+      { id: "undated", pubDate: undefined },
+      { id: "new", pubDate: "Fri, 18 Dec 2026 12:00:00 GMT" },
+      { id: "old", pubDate: "Mon, 01 Jan 2024 10:00:00 GMT" },
+    ];
+
+    expect(sortQueueByPubDate(queue, (q) => q.pubDate, "newest").map((q) => q.id)).toEqual([
+      "new",
+      "mid",
+      "old",
+      "undated",
+    ]);
+    expect(sortQueueByPubDate(queue, (q) => q.pubDate, "oldest").map((q) => q.id)).toEqual([
+      "old",
+      "mid",
+      "new",
+      "undated",
+    ]);
   });
 });

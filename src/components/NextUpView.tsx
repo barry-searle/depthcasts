@@ -25,8 +25,12 @@ import {
   RotateCcw,
   HardDriveDownload,
   ExternalLink,
+  Calendar,
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
 } from "lucide-react";
 import { EpisodeRecord } from "@/lib/types";
+import { formatEpisodePubDate } from "@/lib/rss-utils";
 import { formatDurationSec, formatTimeMs } from "@/lib/time";
 import {
   TranscriptStatusBadge,
@@ -63,6 +67,7 @@ interface NextUpViewProps {
   onAddToQueue: (episode: EpisodeRecord, position?: "next" | "last") => void;
   onRemoveFromQueue: (episodeId: string) => void;
   onReorderQueue: (fromIndex: number, toIndex: number) => void;
+  onSortQueueByDate?: (direction: "newest" | "oldest") => void;
   onDeleteFromLibrary?: (episodeId: string) => void;
   onClearQueue?: () => void;
   onRetryQueueItem: (episodeId: string) => void;
@@ -90,6 +95,7 @@ export function NextUpView({
   onAddToQueue,
   onRemoveFromQueue,
   onReorderQueue,
+  onSortQueueByDate,
   onDeleteFromLibrary,
   onClearQueue,
   onRetryQueueItem,
@@ -224,8 +230,16 @@ export function NextUpView({
                 {activeEpisode.podcastTitle}
               </p>
               <h3 className="truncate text-sm font-bold text-white">{activeEpisode.title}</h3>
-              <p className="mt-0.5 font-mono text-[11px] text-slate-300">
-                {formatTimeMs(currentTimeMs)} / {formatTimeMs(durationMs)}
+              <p className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-300">
+                <span>
+                  {formatTimeMs(currentTimeMs)} / {formatTimeMs(durationMs)}
+                </span>
+                {formatEpisodePubDate(activeEpisode.pubDate) && (
+                  <span className="inline-flex items-center gap-1 font-sans text-slate-400">
+                    <Calendar className="h-3 w-3 text-slate-500" />
+                    {formatEpisodePubDate(activeEpisode.pubDate)}
+                  </span>
+                )}
               </p>
             </button>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -266,10 +280,32 @@ export function NextUpView({
             <ListMusic className="h-4 w-4" />
             <span>Up Next Queue</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] text-slate-300">
               {queue.length} queued
             </span>
+            {queue.length > 1 && onSortQueueByDate && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSortQueueByDate("newest")}
+                  title="Sort queue by published date (newest first)"
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/35 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-200 transition hover:bg-indigo-500/25 hover:text-white"
+                >
+                  <ArrowDownWideNarrow className="h-3 w-3" />
+                  Newest
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSortQueueByDate("oldest")}
+                  title="Sort queue by published date (oldest first)"
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-indigo-400/35 hover:bg-indigo-500/15 hover:text-indigo-200"
+                >
+                  <ArrowUpNarrowWide className="h-3 w-3" />
+                  Oldest
+                </button>
+              </>
+            )}
             {queue.length > 0 && onClearQueue && (
               <button
                 type="button"
@@ -364,9 +400,22 @@ export function NextUpView({
                       className="h-14 w-14 shrink-0 cursor-pointer rounded-xl object-cover shadow-md ring-1 ring-white/10"
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11px] font-semibold tracking-wider text-indigo-300 uppercase">
-                        {ep.podcastTitle}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <p className="truncate text-[11px] font-semibold tracking-wider text-indigo-300 uppercase">
+                          {ep.podcastTitle}
+                        </p>
+                        {formatEpisodePubDate(ep.pubDate) && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+                            <Calendar className="h-3 w-3 text-slate-500" />
+                            {formatEpisodePubDate(ep.pubDate)}
+                          </span>
+                        )}
+                        {ep.durationSec ? (
+                          <span className="text-[11px] text-slate-500">
+                            · {formatDurationSec(ep.durationSec)}
+                          </span>
+                        ) : null}
+                      </div>
                       <h3 className="truncate text-sm font-semibold text-white">{ep.title}</h3>
 
                       {/* First-Class Transcript & Offline Badges */}
@@ -736,6 +785,12 @@ export function NextUpView({
                           }
                           compact
                         />
+                        {formatEpisodePubDate(ep.pubDate) && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                            <Calendar className="h-3 w-3 text-slate-500" />
+                            {formatEpisodePubDate(ep.pubDate)}
+                          </span>
+                        )}
                         {ep.durationSec ? (
                           <span className="text-[11px] text-slate-400">
                             {formatDurationSec(ep.durationSec)}

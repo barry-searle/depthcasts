@@ -102,25 +102,56 @@ export function pickLongerDescription(
 }
 
 /**
- * Sorts RSS episodes in strict reverse chronological order (newest `pubDate` first).
- * Episodes without a parseable `pubDate` preserve their relative order after dated episodes.
+ * Formats an RSS `pubDate` or ISO date string into a concise human-readable date
+ * (e.g. "Dec 24, 2026"). Returns null if empty/blank.
  */
-export function sortEpisodesReverseChronological<T extends Pick<RssFeedEpisode, "pubDate">>(
-  episodes: T[]
+export function formatEpisodePubDate(raw?: string | null): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  const ts = Date.parse(trimmed);
+  if (!Number.isFinite(ts)) return trimmed;
+  return new Date(ts).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+/**
+ * Sorts an arbitrary queue list by each item's published date (`newest` or `oldest`).
+ * Items without a parseable `pubDate` preserve their relative order after dated items.
+ */
+export function sortQueueByPubDate<T>(
+  items: T[],
+  getPubDate: (item: T) => string | undefined,
+  direction: "newest" | "oldest"
 ): T[] {
-  return episodes
-    .map((ep, idx) => {
-      const ts = ep.pubDate ? Date.parse(ep.pubDate) : Number.NaN;
-      return { ep, idx, ts: Number.isFinite(ts) ? ts : null };
+  return items
+    .map((item, idx) => {
+      const raw = getPubDate(item);
+      const ts = raw ? Date.parse(raw) : Number.NaN;
+      return { item, idx, ts: Number.isFinite(ts) ? ts : null };
     })
     .sort((a, b) => {
       if (a.ts !== null && b.ts !== null) {
-        if (b.ts !== a.ts) return b.ts - a.ts;
+        if (a.ts !== b.ts) {
+          return direction === "newest" ? b.ts - a.ts : a.ts - b.ts;
+        }
         return a.idx - b.idx;
       }
       if (a.ts !== null) return -1;
       if (b.ts !== null) return 1;
       return a.idx - b.idx;
     })
-    .map((item) => item.ep);
+    .map((entry) => entry.item);
+}
+
+/**
+ * Sorts RSS episodes in strict reverse chronological order (newest `pubDate` first).
+ * Episodes without a parseable `pubDate` preserve their relative order after dated episodes.
+ */
+export function sortEpisodesReverseChronological<T extends Pick<RssFeedEpisode, "pubDate">>(
+  episodes: T[]
+): T[] {
+  return sortQueueByPubDate(episodes, (ep) => ep.pubDate, "newest");
 }
