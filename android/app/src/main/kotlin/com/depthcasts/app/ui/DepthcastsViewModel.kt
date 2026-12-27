@@ -38,6 +38,7 @@ import com.depthcasts.app.model.sortEpisodesByPubDate
 import com.depthcasts.app.model.sortFollowedPodcastsByLatestDate
 import com.depthcasts.app.network.DepthcastsApiClient
 import com.depthcasts.app.network.UnauthorizedException
+import com.depthcasts.app.playback.AutoMediaLibrary
 import com.depthcasts.app.playback.PlaybackService
 import com.depthcasts.app.voice.HandsFreeInvoker
 import com.google.common.util.concurrent.ListenableFuture
@@ -291,6 +292,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
   fun signOut() {
     handsFreeInvoker.stop()
+    AutoMediaLibrary.clear()
     SessionPersistence.clear(prefs)
     api.sessionToken = null
     mediaController?.pause()
@@ -362,6 +364,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               positionMs = if (current == null) restoredPosMs else it.positionMs,
             )
           }
+          syncAutoMediaLibrary()
           if (current == null && nextSelected != null) {
             loadEpisodeAudio(nextSelected, autoPlay = false, startPositionMs = restoredPosMs)
           } else {
@@ -448,11 +451,21 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     }
   }
 
+  private fun syncAutoMediaLibrary() {
+    val s = _uiState.value
+    AutoMediaLibrary.updateCatalog(
+      nextUp = s.nextUpQueue,
+      episodes = s.episodes,
+      shows = s.followedPodcasts,
+    )
+  }
+
   /**
    * Keeps ExoPlayer's native playlist after the currently playing item in sync with Next Up
    * so the next episode automatically starts playing even when the screen is off in the car.
    */
   private fun syncUpcomingQueueToPlayer() {
+    syncAutoMediaLibrary()
     val controller = mediaController ?: return
     val currentEp = _uiState.value.selectedEpisode ?: return
     if (controller.mediaItemCount == 0 || controller.currentMediaItem?.mediaId != currentEp.id) return
@@ -472,6 +485,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     autoPlay: Boolean,
     startPositionMs: Long = 0L,
   ) {
+    syncAutoMediaLibrary()
     if (episode.audioUrl.isBlank()) return
     val controller = mediaController ?: return
     val upcoming = computeUpcomingEpisodes(episode, _uiState.value.nextUpQueue)
@@ -657,6 +671,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
         selectedFollowedShow = state.selectedFollowedShow?.takeUnless { it.id == showId },
       )
     }
+    syncAutoMediaLibrary()
     viewModelScope.launch {
       runCatching { api.unfollowPodcast(showId) }
     }
@@ -725,6 +740,8 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
             syncUpcomingQueueToPlayer()
             syncPlaybackToCloud(force = true, includeNextUpOrder = true)
             processNextPendingTranscription()
+          } else {
+            syncAutoMediaLibrary()
           }
         }
         .onFailure { err ->
