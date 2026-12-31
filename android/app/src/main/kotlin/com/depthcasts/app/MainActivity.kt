@@ -21,6 +21,7 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.depthcasts.app.playback.PlaybackService
 import com.depthcasts.app.ui.DepthcastsRootScreen
 import com.depthcasts.app.ui.DepthcastsViewModel
 import com.depthcasts.app.ui.theme.DepthcastsTheme
@@ -58,6 +59,16 @@ class MainActivity : ComponentActivity() {
   private val notificationPermissionLauncher = registerForActivityResult(
     ActivityResultContracts.RequestPermission(),
   ) { /* Media3 playback notification works automatically once granted */ }
+
+  override fun onStart() {
+    super.onStart()
+    PlaybackService.isAppInForeground.set(true)
+  }
+
+  override fun onStop() {
+    PlaybackService.isAppInForeground.set(false)
+    super.onStop()
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)

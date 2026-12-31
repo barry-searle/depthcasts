@@ -515,9 +515,14 @@ export function DepthcastsApp({
         const byId = new Map(eps.map((e) => [e.id, e]));
         const newlyAddedStubs: EpisodeRecord[] = [];
 
+        const restoredPlayedIds = new Set(
+          Array.isArray(data.state.playedEpisodeIds) ? data.state.playedEpisodeIds : []
+        );
+
         if (Array.isArray(data.state.nextUpOrder) && data.state.nextUpOrder.length > 0) {
           const restoredQueue: QueueItem[] = [];
           for (const id of data.state.nextUpOrder) {
+            if (restoredPlayedIds.has(id)) continue;
             let ep = byId.get(id);
             if (!ep) {
               const stub = stubById.get(id);
@@ -1221,13 +1226,20 @@ export function DepthcastsApp({
 
   const handleMarkAsPlayed = useCallback(() => {
     const epId = activeEpisode.id;
-    const finalDur = durationMs || Math.round((activeEpisode.durationSec || 0) * 1000);
-    const wasPlaying = Boolean(audioRef.current && !audioRef.current.paused);
+    const audio = audioRef.current;
+    const finalDur =
+      (audio && Number.isFinite(audio.duration) && audio.duration > 0
+        ? Math.round(audio.duration * 1000)
+        : durationMs) || Math.round((activeEpisode.durationSec || 0) * 1000);
+    const wasPlaying = Boolean((audio && !audio.paused) || isPlaying);
 
-    if (audioRef.current) {
-      audioRef.current.pause();
+    // Finish playback immediately (both local audio and any active Cast session)
+    ensurePodcastPaused();
+    try {
+      localStorage.removeItem(`intellicast:pos:${epId}`);
+    } catch {
+      // ignore
     }
-    setIsPlaying(false);
 
     setPlayedEpisodeIds((prev) => {
       const next = new Set(prev);
@@ -1235,8 +1247,14 @@ export function DepthcastsApp({
       return next;
     });
 
-    const currentIdx = queue.findIndex((q) => q.episodeId === epId);
-    const remainingQueue = queue.filter((q) => q.episodeId !== epId);
+    const matchesActive = (queueEpId: string) => {
+      if (queueEpId === epId) return true;
+      const queuedEp = episodesRef.current.find((e) => e.id === queueEpId);
+      return queuedEp ? isSameEpisodeClient(queuedEp, activeEpisode) : false;
+    };
+
+    const currentIdx = queue.findIndex((q) => matchesActive(q.episodeId));
+    const remainingQueue = queue.filter((q) => !matchesActive(q.episodeId));
     const nextItem =
       currentIdx >= 0
         ? remainingQueue[currentIdx] || remainingQueue[0]
@@ -1272,8 +1290,27 @@ export function DepthcastsApp({
       autoPlayOnLoadRef.current = wasPlaying;
       setActiveEpisode(nextEp);
       setCurrentTimeMs(0);
+    } else {
+      // No next episode in Up Next: mark finished immediately at end position
+      if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+        try {
+          audio.currentTime = audio.duration;
+        } catch {
+          // ignore
+        }
+      }
+      setCurrentTimeMs(finalDur);
     }
-  }, [activeEpisode.durationSec, activeEpisode.id, buildNextUpSyncPayload, durationMs, queue, syncPlaybackToCloud]);
+  }, [
+    activeEpisode,
+    buildNextUpSyncPayload,
+    durationMs,
+    ensurePodcastPaused,
+    isPlaying,
+    isSameEpisodeClient,
+    queue,
+    syncPlaybackToCloud,
+  ]);
 
   const handleEpisodeEnded = useCallback(() => {
     setIsPlaying(false);

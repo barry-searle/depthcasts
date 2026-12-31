@@ -108,6 +108,8 @@ data class PlaybackUpdateRequest(
   val durationMs: Long? = null,
   val playbackRate: Float? = null,
   val completed: Boolean? = null,
+  val sessionEnded: Boolean? = null,
+  val markPlayedEpisodeId: String? = null,
   val lastEpisodeId: String? = null,
   val nextUpOrder: List<String>? = null,
   val transcriptAutoScroll: Boolean? = null,

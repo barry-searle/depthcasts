@@ -173,9 +173,11 @@ export async function updateUserPlaybackState(
         listenedSec: (existingEp?.listenedSec || 0) + addedSec,
         firstListenedAt: existingEp?.firstListenedAt || now,
         lastListenedAt: now,
-        ...(patch.completed || patch.markPlayedEpisodeId === patch.episodeId
+        ...(patch.completed === true || patch.markPlayedEpisodeId === patch.episodeId
           ? { completed: true, completedAt: existingEp?.completedAt || now }
-          : {}),
+          : patch.completed === false
+            ? { completed: false }
+            : {}),
         updatedAt: now,
       };
     }
@@ -192,12 +194,47 @@ export async function updateUserPlaybackState(
 
   const playedSet = new Set<string>(current.playedEpisodeIds || []);
   if (patch.markPlayedEpisodeId) playedSet.add(patch.markPlayedEpisodeId);
-  if (patch.completed && patch.episodeId) playedSet.add(patch.episodeId);
+  if (patch.completed === true && patch.episodeId) playedSet.add(patch.episodeId);
+  if (patch.completed === false && patch.episodeId) playedSet.delete(patch.episodeId);
+
+  // Guarantee completed episodes are always scrubbed from both nextUpOrder and nextUpItems
+  const completedEpisodeId =
+    patch.markPlayedEpisodeId || (patch.completed === true ? patch.episodeId : undefined);
+
+  let resolvedNextUpOrder = Array.isArray(patch.nextUpOrder)
+    ? [...patch.nextUpOrder]
+    : current.nextUpOrder
+      ? [...current.nextUpOrder]
+      : undefined;
+  let resolvedNextUpItems = Array.isArray(patch.nextUpItems)
+    ? [...patch.nextUpItems]
+    : current.nextUpItems
+      ? [...current.nextUpItems]
+      : undefined;
+
+  if (completedEpisodeId) {
+    if (resolvedNextUpOrder) {
+      resolvedNextUpOrder = resolvedNextUpOrder.filter((id) => id !== completedEpisodeId);
+    }
+    if (resolvedNextUpItems) {
+      resolvedNextUpItems = resolvedNextUpItems.filter((item) => item.id !== completedEpisodeId);
+    }
+  }
+
+  // If nextUpOrder was updated without nextUpItems (e.g. from Android), keep nextUpItems aligned
+  if (Array.isArray(patch.nextUpOrder) && !Array.isArray(patch.nextUpItems) && resolvedNextUpItems) {
+    const allowedIds = new Set(resolvedNextUpOrder || []);
+    const byStubId = new Map(resolvedNextUpItems.map((item) => [item.id, item]));
+    resolvedNextUpItems = (resolvedNextUpOrder || [])
+      .filter((id) => allowedIds.has(id))
+      .map((id) => byStubId.get(id))
+      .filter((item): item is QueuedEpisodeStub => Boolean(item));
+  }
 
   const nextState: UserPlaybackState = {
     lastEpisodeId: patch.lastEpisodeId || patch.episodeId || current.lastEpisodeId,
-    nextUpOrder: Array.isArray(patch.nextUpOrder) ? patch.nextUpOrder : current.nextUpOrder,
-    nextUpItems: Array.isArray(patch.nextUpItems) ? patch.nextUpItems : current.nextUpItems,
+    nextUpOrder: resolvedNextUpOrder,
+    nextUpItems: resolvedNextUpItems,
     libraryEpisodeIds: librarySet.size > 0 ? Array.from(librarySet) : current.libraryEpisodeIds,
     playedEpisodeIds: Array.from(playedSet),
     totalListeningSec: (current.totalListeningSec || 0) + addedSec,

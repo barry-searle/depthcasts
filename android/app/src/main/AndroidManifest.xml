@@ -13,6 +13,8 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <package android:name="com.google.android.projection.gearhead" />
+        <package android:name="com.google.android.apps.wear.companion" />
     </queries>
 
     <application

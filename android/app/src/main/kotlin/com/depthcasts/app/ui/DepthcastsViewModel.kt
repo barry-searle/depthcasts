@@ -186,6 +186,11 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(pendingAutoVoiceCapture = true) }
       }
     }
+    viewModelScope.launch {
+      PlaybackService.isHeadlessUnpackActive.collect {
+        syncHandsFreeListener()
+      }
+    }
   }
 
   private fun connectMediaController() {
@@ -328,22 +333,26 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
 
           val current = _uiState.value.selectedEpisode
           val byId = list.associateBy { it.id }
+          val playedIds = (playbackState?.playedEpisodeIds?.toSet() ?: emptySet()) +
+            _uiState.value.playedEpisodeIds
+
+          // Restore cloud-synced Next Up order if present; never re-add played/completed episodes
+          val existingQueue = _uiState.value.nextUpQueue
+          val mergedQueue = when {
+            existingQueue.isNotEmpty() -> {
+              existingQueue.mapNotNull { byId[it.id] }.filter { it.id !in playedIds }
+            }
+            playbackState?.nextUpOrder != null -> {
+              playbackState.nextUpOrder.mapNotNull { byId[it] }.filter { it.id !in playedIds }
+            }
+            else -> list.filter { it.id !in playedIds }
+          }
 
           // Pick last played episode from Firestore on initial load
           val nextSelected = current?.let { sel -> byId[sel.id] }
             ?: playbackState?.lastEpisodeId?.let { byId[it] }
+            ?: mergedQueue.firstOrNull()
             ?: list.firstOrNull()
-
-          // Restore cloud-synced Next Up order if present, else preserve local order
-          val existingQueue = _uiState.value.nextUpQueue
-          val preferredOrderIds = when {
-            existingQueue.isNotEmpty() -> existingQueue.map { it.id }
-            !playbackState?.nextUpOrder.isNullOrEmpty() -> playbackState!!.nextUpOrder!!
-            else -> emptyList()
-          }
-          val preserved = preferredOrderIds.mapNotNull { byId[it] }
-          val preservedIds = preserved.map { it.id }.toSet()
-          val mergedQueue = preserved + list.filter { it.id !in preservedIds }
 
           val restoredPosMs = nextSelected?.let { cloudProgressByEpisode[it.id]?.positionMs } ?: 0L
           val cloudAutoScroll = playbackState?.transcriptAutoScroll
@@ -357,7 +366,7 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               episodes = list,
               nextUpQueue = mergedQueue,
               followedPodcasts = sortedFollowed,
-              playedEpisodeIds = playbackState?.playedEpisodeIds?.toSet() ?: it.playedEpisodeIds,
+              playedEpisodeIds = playedIds,
               bookmarksByEpisode = groupedBookmarks,
               transcriptAutoScroll = cloudAutoScroll ?: it.transcriptAutoScroll,
               selectedEpisode = nextSelected,
@@ -903,38 +912,73 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     val wasPlaying = state.isPlaying || (mediaController?.isPlaying == true)
     mediaController?.pause()
 
-    val currentIdx = state.nextUpQueue.indexOfFirst { it.id == ep.id }
-    val remaining = state.nextUpQueue.filter { it.id != ep.id }
+    fun matchesCompleted(candidate: EpisodeRecord): Boolean =
+      candidate.id == ep.id ||
+        (ep.guid.isNotBlank() && candidate.guid == ep.guid) ||
+        (ep.audioUrl.isNotBlank() && candidate.audioUrl == ep.audioUrl)
+
+    val currentIdx = state.nextUpQueue.indexOfFirst(::matchesCompleted)
+    val remaining = state.nextUpQueue.filterNot(::matchesCompleted)
     val nextEp = if (currentIdx >= 0) {
       remaining.getOrNull(currentIdx) ?: remaining.firstOrNull()
     } else {
       remaining.firstOrNull()
     }
 
-    _uiState.update {
-      it.copy(
-        isPlaying = false,
-        playedEpisodeIds = it.playedEpisodeIds + ep.id,
-        nextUpQueue = remaining,
-      )
-    }
-
     val finalDur = state.durationMs.takeIf { it > 0 }
       ?: ((ep.durationSec ?: 0.0) * 1000.0).toLong()
+
+    cloudProgressByEpisode[ep.id] = EpisodePlaybackProgress(
+      episodeId = ep.id,
+      positionMs = finalDur,
+      durationMs = finalDur,
+      playbackRate = state.playbackSpeed,
+      completed = true,
+    )
+
+    if (nextEp != null) {
+      val nextSavedPos = cloudProgressByEpisode[nextEp.id]?.positionMs ?: 0L
+      val nextDurMs = ((nextEp.durationSec ?: 0.0) * 1000.0).toLong()
+      _uiState.update {
+        it.copy(
+          isPlaying = false,
+          playedEpisodeIds = it.playedEpisodeIds + ep.id,
+          nextUpQueue = remaining,
+          selectedEpisode = nextEp,
+          unpackMessages = emptyList(),
+          positionMs = nextSavedPos,
+          durationMs = nextDurMs,
+        )
+      }
+      loadEpisodeAudio(nextEp, autoPlay = wasPlaying, startPositionMs = nextSavedPos)
+    } else {
+      // No next episode in Up Next: finish & clear playback immediately
+      mediaController?.stop()
+      mediaController?.clearMediaItems()
+      _uiState.update {
+        it.copy(
+          isPlaying = false,
+          playedEpisodeIds = it.playedEpisodeIds + ep.id,
+          nextUpQueue = emptyList(),
+          positionMs = finalDur,
+          durationMs = finalDur,
+        )
+      }
+      syncAutoMediaLibrary()
+    }
+
     val req = PlaybackUpdateRequest(
       episodeId = ep.id,
       positionMs = finalDur,
       durationMs = finalDur,
       completed = true,
+      sessionEnded = true,
+      markPlayedEpisodeId = ep.id,
       lastEpisodeId = nextEp?.id ?: ep.id,
       nextUpOrder = remaining.map { it.id },
     )
     viewModelScope.launch {
       runCatching { api.savePlaybackState(req) }
-    }
-
-    if (nextEp != null) {
-      selectEpisode(nextEp, autoPlay = wasPlaying)
     }
   }
 
@@ -968,6 +1012,8 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               positionMs = finalDur,
               durationMs = finalDur,
               completed = true,
+              sessionEnded = true,
+              markPlayedEpisodeId = finishedEp.id,
               lastEpisodeId = nextEp.id,
               nextUpOrder = remaining.map { it.id },
             ),
@@ -1063,6 +1109,8 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
               positionMs = finalDur,
               durationMs = finalDur,
               completed = true,
+              sessionEnded = true,
+              markPlayedEpisodeId = finishedEp.id,
               lastEpisodeId = nextEp?.id ?: finishedEp.id,
               nextUpOrder = remaining.map { it.id },
             ),
@@ -1211,7 +1259,12 @@ class DepthcastsViewModel(application: Application) : AndroidViewModel(applicati
     val s = _uiState.value
     // Keep listening whenever the user has enabled Hands-Free Invoker and Unpack/TTS isn't active,
     // so brief ExoPlayer audio-focus ducks or paused episodes don't self-cancel wake-phrase detection.
-    if (s.handsFreeInvokerEnabled && s.currentUser != null && !s.isUnpackOpen && !s.isSpeakingTts) {
+    if (s.handsFreeInvokerEnabled &&
+      s.currentUser != null &&
+      !s.isUnpackOpen &&
+      !s.isSpeakingTts &&
+      !PlaybackService.isHeadlessUnpackActive.value
+    ) {
       handsFreeInvoker.start()
     } else {
       handsFreeInvoker.stop()

@@ -89,14 +89,17 @@ object AutoMediaLibrary {
       val shows = runCatching { api.fetchFollowedPodcasts() }.getOrDefault(emptyList())
 
       val byId = eps.associateBy { it.id }
-      val orderedIds = playback?.nextUpOrder.orEmpty()
-      val ordered = orderedIds.mapNotNull { byId[it] }
-      val orderedSet = ordered.map { it.id }.toSet()
-      val mergedQueue = ordered + eps.filter { it.id !in orderedSet }
+      val playedIds = playback?.playedEpisodeIds.orEmpty().toSet()
+      val mergedQueue = if (playback?.nextUpOrder != null) {
+        playback.nextUpOrder.mapNotNull { byId[it] }.filter { it.id !in playedIds }
+      } else {
+        eps.filter { it.id !in playedIds }
+      }
 
       nextUpQueue = mergedQueue
       allEpisodes = eps
       followedShows = sortFollowedPodcastsByLatestDate(shows, QueueDateSort.NewestFirst)
+      onCatalogUpdatedListener?.invoke()
     }
   }
 
@@ -129,6 +132,9 @@ object AutoMediaLibrary {
   )
 
   suspend fun getChildren(context: Context, parentId: String): List<MediaItem> {
+    if (parentId == ROOT_ID) {
+      return getRootChildren()
+    }
     ensureHydrated(context)
     return when {
       parentId == ROOT_ID -> getRootChildren()

@@ -34,9 +34,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Background Media3 MediaLibraryService for Depthcasts.
@@ -46,6 +50,7 @@ import kotlinx.coroutines.launch
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
   private var mediaLibrarySession: MediaLibrarySession? = null
+  private var autoUnpackController: AutoUnpackController? = null
   private var lastPlayPauseTapMs: Long = 0L
   private val mainHandler = Handler(Looper.getMainLooper())
   private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -56,18 +61,32 @@ class PlaybackService : MediaLibraryService() {
     const val ACTION_UNPACK = "com.depthcasts.app.ACTION_UNPACK"
     private const val DOUBLE_TAP_WINDOW_MS = 550L
 
+    val isAppInForeground = AtomicBoolean(false)
+
     private val _unpackTriggerEvents = MutableSharedFlow<Long>(extraBufferCapacity = 4)
     val unpackTriggerEvents: SharedFlow<Long> = _unpackTriggerEvents.asSharedFlow()
+
+    private val _isHeadlessUnpackActive = MutableStateFlow(false)
+    val isHeadlessUnpackActive: StateFlow<Boolean> = _isHeadlessUnpackActive.asStateFlow()
   }
 
   private val unpackCommand = SessionCommand(ACTION_UNPACK, Bundle.EMPTY)
 
-  private fun buildUnpackButton(): CommandButton =
-    CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+  private fun buildUnpackButton(
+    state: AutoUnpackController.State = AutoUnpackController.State.IDLE,
+  ): CommandButton {
+    val label = when (state) {
+      AutoUnpackController.State.IDLE -> "Unpack"
+      AutoUnpackController.State.LISTENING -> "Listening…"
+      AutoUnpackController.State.THINKING -> "Thinking…"
+      AutoUnpackController.State.SPEAKING -> "Stop Unpack"
+    }
+    return CommandButton.Builder(CommandButton.ICON_UNDEFINED)
       .setCustomIconResId(R.drawable.ic_unpack_auto)
-      .setDisplayName("Unpack")
+      .setDisplayName(label)
       .setSessionCommand(unpackCommand)
       .build()
+  }
 
   override fun onCreate() {
     super.onCreate()
@@ -119,7 +138,8 @@ class PlaybackService : MediaLibraryService() {
         args: Bundle,
       ): ListenableFuture<SessionResult> {
         if (customCommand.customAction == ACTION_UNPACK) {
-          triggerUnpackFromHardwareButton(session)
+          val fromExternalClient = controller.packageName != packageName
+          triggerUnpack(session, preferHeadless = fromExternalClient || !isAppInForeground.get())
           return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
         return super.onCustomCommand(session, controller, customCommand, args)
@@ -146,6 +166,15 @@ class PlaybackService : MediaLibraryService() {
         pageSize: Int,
         params: LibraryParams?,
       ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+        if (parentId == AutoMediaLibrary.ROOT_ID) {
+          // Return root tabs immediately so Android Auto never stalls on cold start,
+          // while hydrating the catalog in the background.
+          serviceScope.launch { AutoMediaLibrary.ensureHydrated(this@PlaybackService) }
+          val rootTabs = AutoMediaLibrary.getRootChildren()
+          return Futures.immediateFuture(
+            LibraryResult.ofItemList(ImmutableList.copyOf(rootTabs), params),
+          )
+        }
         val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
         serviceScope.launch {
           runCatching {
@@ -270,7 +299,7 @@ class PlaybackService : MediaLibraryService() {
 
           // Pixel Buds Pro default double-tap gesture sends KEYCODE_MEDIA_NEXT
           if (code == KeyEvent.KEYCODE_MEDIA_NEXT) {
-            triggerUnpackFromHardwareButton(session)
+            triggerUnpack(session, preferHeadless = !isAppInForeground.get())
             return true
           }
 
@@ -282,7 +311,7 @@ class PlaybackService : MediaLibraryService() {
           ) {
             if (now - lastPlayPauseTapMs in 1..DOUBLE_TAP_WINDOW_MS) {
               lastPlayPauseTapMs = 0L
-              triggerUnpackFromHardwareButton(session)
+              triggerUnpack(session, preferHeadless = !isAppInForeground.get())
               return true
             }
             lastPlayPauseTapMs = now
@@ -292,6 +321,23 @@ class PlaybackService : MediaLibraryService() {
         return super.onMediaButtonEvent(session, controllerInfo, intent)
       }
     }
+
+    autoUnpackController = AutoUnpackController(
+      context = this,
+      serviceScope = serviceScope,
+      onStateChanged = { unpackState ->
+        _isHeadlessUnpackActive.value = unpackState != AutoUnpackController.State.IDLE
+        mediaLibrarySession?.setCustomLayout(listOf(buildUnpackButton(unpackState)))
+      },
+    )
+
+    player.addListener(object : Player.Listener {
+      override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (playWhenReady && autoUnpackController?.isActive == true) {
+          autoUnpackController?.onExternalPlayRequested()
+        }
+      }
+    })
 
     mediaLibrarySession = MediaLibrarySession.Builder(this, player, callback)
       .setSessionActivity(sessionActivityPendingIntent)
@@ -309,7 +355,11 @@ class PlaybackService : MediaLibraryService() {
     }
   }
 
-  private fun triggerUnpackFromHardwareButton(session: MediaSession) {
+  private fun triggerUnpack(session: MediaSession, preferHeadless: Boolean) {
+    if (preferHeadless) {
+      autoUnpackController?.onUnpackPressed(session.player)
+      return
+    }
     val timestampMs = session.player.currentPosition.coerceAtLeast(0L)
     session.player.pause()
     playConfirmationChime()
@@ -318,7 +368,7 @@ class PlaybackService : MediaLibraryService() {
 
   private fun playConfirmationChime() {
     runCatching {
-      val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75)
+      val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 75)
       tone.startTone(ToneGenerator.TONE_PROP_ACK, 160)
       mainHandler.postDelayed({ runCatching { tone.release() } }, 250L)
     }
@@ -330,6 +380,7 @@ class PlaybackService : MediaLibraryService() {
 
   override fun onTaskRemoved(rootIntent: Intent?) {
     val player = mediaLibrarySession?.player
+    if (autoUnpackController?.isActive == true) return
     if (player == null || !player.playWhenReady || player.mediaItemCount == 0 ||
       player.playbackState == Player.STATE_ENDED
     ) {
@@ -338,6 +389,9 @@ class PlaybackService : MediaLibraryService() {
   }
 
   override fun onDestroy() {
+    autoUnpackController?.release()
+    autoUnpackController = null
+    _isHeadlessUnpackActive.value = false
     AutoMediaLibrary.setOnCatalogUpdatedListener(null)
     serviceScope.cancel()
     mainHandler.removeCallbacksAndMessages(null)
